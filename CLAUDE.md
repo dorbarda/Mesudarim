@@ -7,6 +7,7 @@ Two people (Dor + partner) work on this repo, each with their own Claude Code. F
 ## Read first
 - `docs/PRD.md` – what we build and the rules (source of truth).
 - `docs/schema.md` – data model.
+- `docs/DESIGN.md` – design principles, visual language and screen sketches. Do not build a screen before its sketch is approved there.
 - `docs/PROGRESS.md` – task board. **Update it** when you start (🔄 + owner) or finish (✅) a task, in the same commit.
 - `docs/DECISIONS.md` – log every product/design decision with date and who approved.
 
