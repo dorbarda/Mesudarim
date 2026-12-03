@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Rubik } from "next/font/google";
 import "./globals.css";
+import { cn } from "@/lib/utils";
 
 const rubik = Rubik({
   variable: "--font-rubik",
@@ -14,7 +15,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="he" dir="rtl" className={`${rubik.variable} h-full antialiased`}>
+    <html lang="he" dir="rtl" className={cn("h-full", "antialiased", rubik.variable, "font-sans")}>
       <body className="min-h-full flex flex-col">{children}</body>
     </html>
   );
