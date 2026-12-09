@@ -12,7 +12,8 @@ import {
   lockHalfAndCaptureEntryPrices,
   syncPricesAndSnapshots,
 } from "@/lib/sync";
-import type { ParticipantKind } from "@/lib/supabase/types";
+import { generateAgentApiKey } from "@/lib/agent-auth";
+import type { AgentApiKeyRow, ParticipantKind } from "@/lib/supabase/types";
 
 export interface ActionResult {
   ok: boolean;
@@ -356,6 +357,108 @@ export async function deleteMarketUniverseItemAction(
   }
 
   revalidatePath("/market");
+  revalidatePath("/admin");
+  return { ok: true };
+}
+
+export async function toggleParticipantHiddenAction(
+  participantId: string,
+  isHidden: boolean,
+): Promise<ActionResult> {
+  const { configured } = await requireAdmin();
+  if (!configured || !isSupabaseConfigured()) {
+    return { ok: true };
+  }
+
+  const supabase = createServiceRoleClient() ?? (await createServerSupabaseClient());
+  if (!supabase) return { ok: false, error: "שגיאת חיבור למסד הנתונים" };
+
+  const { error } = await supabase
+    .from("participants")
+    .update({ is_hidden: isHidden })
+    .eq("id", participantId);
+
+  if (error) {
+    return { ok: false, error: "עדכון מצב החשיפה נכשל" };
+  }
+
+  revalidatePath("/admin");
+  revalidatePath("/");
+  revalidatePath("/stocks");
+  revalidatePath("/compare");
+  revalidatePath(`/participants/${participantId}`);
+  return { ok: true };
+}
+
+export async function createAgentApiKeyAction(
+  participantId: string,
+  label = "Muse API Key",
+): Promise<ActionResult & { rawKey?: string; keyRow?: AgentApiKeyRow }> {
+  const { configured } = await requireAdmin();
+  const cleanLabel = label.trim() || "Muse API Key";
+  const { rawKey, keyHash, keyPrefix } = generateAgentApiKey();
+
+  if (!configured || !isSupabaseConfigured()) {
+    return {
+      ok: true,
+      rawKey,
+      keyRow: {
+        id: `demo-key-${Date.now()}`,
+        participant_id: participantId,
+        label: cleanLabel,
+        key_prefix: keyPrefix,
+        is_active: true,
+        last_used_at: null,
+        created_at: new Date().toISOString(),
+      },
+    };
+  }
+
+  const supabase = createServiceRoleClient() ?? (await createServerSupabaseClient());
+  if (!supabase) return { ok: false, error: "שגיאת חיבור למסד הנתונים" };
+
+  const { data, error } = await supabase
+    .from("agent_api_keys")
+    .insert({
+      participant_id: participantId,
+      label: cleanLabel,
+      key_hash: keyHash,
+      key_prefix: keyPrefix,
+      is_active: true,
+    })
+    .select("id, participant_id, label, key_prefix, is_active, last_used_at, created_at")
+    .single();
+
+  if (error || !data) {
+    return { ok: false, error: "יצירת מפתח ה-API נכשלה" };
+  }
+
+  revalidatePath("/admin");
+  return {
+    ok: true,
+    rawKey,
+    keyRow: data as AgentApiKeyRow,
+  };
+}
+
+export async function revokeAgentApiKeyAction(keyId: string): Promise<ActionResult> {
+  const { configured } = await requireAdmin();
+  if (!configured || !isSupabaseConfigured()) {
+    return { ok: true };
+  }
+
+  const supabase = createServiceRoleClient() ?? (await createServerSupabaseClient());
+  if (!supabase) return { ok: false, error: "שגיאת חיבור למסד הנתונים" };
+
+  const { error } = await supabase
+    .from("agent_api_keys")
+    .update({ is_active: false })
+    .eq("id", keyId);
+
+  if (error) {
+    return { ok: false, error: "ביטול המפתח נכשל" };
+  }
+
   revalidatePath("/admin");
   return { ok: true };
 }

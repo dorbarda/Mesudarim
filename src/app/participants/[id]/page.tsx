@@ -32,7 +32,13 @@ async function ParticipantLoader({
     entry.kind === "benchmark" ||
     profile.is_admin;
 
-  return <ParticipantDetail entry={entry} canViewHoldings={canViewHoldings} />;
+  return (
+    <ParticipantDetail
+      entry={entry}
+      canViewHoldings={canViewHoldings}
+      rebalances={data.rebalancesByParticipant[entry.id] ?? []}
+    />
+  );
 }
 
 export default function ParticipantPage({

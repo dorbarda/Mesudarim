@@ -11,12 +11,13 @@ import {
   type DatePrice,
 } from "@/lib/analytics";
 import type { LeaderboardEntry } from "@/lib/competition";
+import type { ParticipantKind } from "@/lib/supabase/types";
 import { fetchHistoricalPrices, fetchQuote } from "@/lib/prices";
 
 export interface CompareParticipantRow {
   id: string;
   name: string;
-  kind: "human" | "benchmark" | "bot";
+  kind: ParticipantKind;
   isMe: boolean;
   totalReturn: number | null;
   volatility: number | null;

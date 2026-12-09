@@ -83,15 +83,28 @@ export async function syncPricesAndSnapshots(
   }
   const season = seasonData as SeasonRow;
 
-  // Gather all symbols to sync: holdings + market_universe + core benchmarks/FX
-  const [{ data: holdingSymbols }, { data: universeSymbols }] = await Promise.all([
+  // Gather all symbols to sync: holdings + active_bot daily_rebalances + market_universe + core benchmarks/FX
+  const [
+    { data: holdingSymbols },
+    { data: universeSymbols },
+    { data: rebalanceRows },
+  ] = await Promise.all([
     supabase.from("holdings").select("symbol"),
     supabase.from("market_universe").select("symbol"),
+    supabase.from("daily_rebalances").select("holdings"),
   ]);
 
   const symbolSet = new Set<string>(["SPY", "QQQ", "^TA125.TA", "USDILS=X", "^IRX"]);
   for (const h of holdingSymbols ?? []) symbolSet.add(h.symbol);
   for (const u of universeSymbols ?? []) symbolSet.add(u.symbol);
+  for (const r of rebalanceRows ?? []) {
+    const items = Array.isArray(r.holdings)
+      ? (r.holdings as { symbol?: string }[])
+      : [];
+    for (const item of items) {
+      if (item.symbol) symbolSet.add(item.symbol);
+    }
+  }
   const allSymbols = [...symbolSet];
 
   // Ensure every symbol exists in instruments
@@ -440,6 +453,7 @@ async function computeAndStoreDailySnapshot(
     { data: priceRows },
     { data: entryRows },
     { data: delistRows },
+    { data: rebalanceRows },
   ] = await Promise.all([
     supabase.from("participants").select("id, name, kind, user_id").eq("season_id", season.id),
     supabase.from("portfolios").select("id, participant_id, half, status"),
@@ -454,6 +468,10 @@ async function computeAndStoreDailySnapshot(
       .select("half, symbol, display_close")
       .eq("season_id", season.id),
     supabase.from("delistings").select("symbol, freeze_date, last_price"),
+    supabase
+      .from("daily_rebalances")
+      .select("participant_id, effective_date, holdings")
+      .order("effective_date", { ascending: true }),
   ]);
 
   const poIds = (poRows ?? []).map((p) => p.id);
@@ -469,6 +487,21 @@ async function computeAndStoreDailySnapshot(
     holdingsByPo.set(h.portfolio_id, arr);
   }
 
+  const rebalancesByParticipant = new Map<
+    string,
+    { effectiveDate: string; holdings: { symbol: string; weight: number }[] }[]
+  >();
+  for (const r of rebalanceRows ?? []) {
+    const arr = rebalancesByParticipant.get(r.participant_id) ?? [];
+    arr.push({
+      effectiveDate: r.effective_date,
+      holdings: Array.isArray(r.holdings)
+        ? (r.holdings as { symbol: string; weight: number }[])
+        : [],
+    });
+    rebalancesByParticipant.set(r.participant_id, arr);
+  }
+
   const participants: CompetitionParticipantInput[] = (partRows ?? []).map((p) => {
     const h1Po = (poRows ?? []).find((po) => po.participant_id === p.id && po.half === 1);
     const h2Po = (poRows ?? []).find((po) => po.participant_id === p.id && po.half === 2);
@@ -480,6 +513,7 @@ async function computeAndStoreDailySnapshot(
       h1Status: (h1Po?.status as PortfolioStatus) ?? "none",
       h1Holdings: h1Po ? holdingsByPo.get(h1Po.id) ?? [] : [],
       h2Holdings: h2Po ? holdingsByPo.get(h2Po.id) ?? [] : null,
+      dailyRebalances: rebalancesByParticipant.get(p.id),
     };
   });
 

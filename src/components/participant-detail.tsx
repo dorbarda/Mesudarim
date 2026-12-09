@@ -9,6 +9,7 @@ import {
   Briefcase,
   EyeOff,
   Loader2,
+  ScrollText,
   ShieldAlert,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -16,25 +17,40 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ReturnBadge } from "@/components/return-badge";
 import { MetricInfoDialog } from "@/components/metric-info-dialog";
-import { formatPercent, formatPrice } from "@/lib/format";
+import { formatDateIL, formatPercent, formatPrice } from "@/lib/format";
 import type { EvaluatedHolding, LeaderboardEntry } from "@/lib/competition";
 import type { FullPortfolioAnalytics } from "@/lib/analytics";
+import type { DailyRebalanceRow } from "@/lib/supabase/types";
 import { cn } from "@/lib/utils";
 
 interface ParticipantDetailProps {
   entry: LeaderboardEntry;
   canViewHoldings: boolean;
+  rebalances?: DailyRebalanceRow[];
 }
 
 export function ParticipantDetail({
   entry,
   canViewHoldings,
+  rebalances = [],
 }: ParticipantDetailProps) {
   const [half, setHalf] = useState<1 | 2>(entry.h2Holdings.length > 0 ? 2 : 1);
   const [analyticsMode, setAnalyticsMode] = useState<"expected" | "realized">("expected");
   const [analytics, setAnalytics] = useState<FullPortfolioAnalytics | null>(null);
   const [realizedDays, setRealizedDays] = useState(0);
   const [loadingAnalytics, setLoadingAnalytics] = useState(false);
+
+  const isActiveBot = entry.kind === "active_bot";
+  const sortedRebalances = [...rebalances].sort((a, b) =>
+    b.effective_date.localeCompare(a.effective_date),
+  );
+  const daysWithTrades = sortedRebalances.filter(
+    (r) => Array.isArray(r.trades_diff) && r.trades_diff.length > 0,
+  ).length;
+  const totalTurnover = sortedRebalances.reduce(
+    (sum, r) => sum + Number(r.turnover ?? 0),
+    0,
+  );
 
   const holdings: EvaluatedHolding[] = half === 2 ? entry.h2Holdings : entry.h1Holdings;
 
@@ -116,11 +132,19 @@ export function ParticipantDetail({
             )}
 
             <div className="space-y-1">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-xl font-semibold">{entry.name}</h1>
                 {entry.isMe && (
                   <Badge variant="outline" className="border-primary/40 text-[10px] text-primary">
                     אני
+                  </Badge>
+                )}
+                {isActiveBot && (
+                  <Badge
+                    variant="outline"
+                    className="border-primary/40 bg-primary/10 text-[10px] text-primary"
+                  >
+                    סוחר יומי · AI
                   </Badge>
                 )}
               </div>
@@ -149,7 +173,7 @@ export function ParticipantDetail({
         </CardContent>
       </Card>
 
-      {/* Tabs: תיק / ניתוח (DESIGN §5.3) */}
+      {/* Tabs: תיק / ניתוח / יומן מסחר (DESIGN §5.3) */}
       <Tabs defaultValue="portfolio" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <TabsList>
@@ -161,6 +185,17 @@ export function ParticipantDetail({
               <BarChart3 className="size-3.5" />
               <span>ניתוח</span>
             </TabsTrigger>
+            {isActiveBot && (
+              <TabsTrigger value="journal" className="gap-1.5">
+                <ScrollText className="size-3.5" />
+                <span>יומן מסחר</span>
+                {sortedRebalances.length > 0 && (
+                  <span className="ltr-num rounded bg-muted px-1 text-[10px]">
+                    {sortedRebalances.length}
+                  </span>
+                )}
+              </TabsTrigger>
+            )}
           </TabsList>
 
           {entry.h2Holdings.length > 0 && (
@@ -588,6 +623,132 @@ export function ParticipantDetail({
             </>
           )}
         </TabsContent>
+
+        {/* Trade Journal Tab for Active Daily Trader (Steph / active_bot) */}
+        {isActiveBot && (
+          <TabsContent value="journal" className="space-y-4">
+            {!canViewHoldings ? (
+              <Card className="border shadow-xs">
+                <CardContent className="flex flex-col items-center gap-2 p-8 text-center text-sm text-muted-foreground">
+                  <EyeOff className="size-5" />
+                  <p>יומן המסחר ייחשף לאחר שעת הנעילה.</p>
+                </CardContent>
+              </Card>
+            ) : (
+              <>
+                {/* Summary strip */}
+                <div className="grid grid-cols-3 gap-3">
+                  <Card className="border shadow-xs">
+                    <CardContent className="p-3.5">
+                      <div className="text-xs text-muted-foreground">ימי תיעוד</div>
+                      <div className="ltr-num mt-1 text-xl font-semibold">
+                        {sortedRebalances.length}
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  <Card className="border shadow-xs">
+                    <CardContent className="p-3.5">
+                      <div className="text-xs text-muted-foreground">ימי שינוי</div>
+                      <div className="ltr-num mt-1 text-xl font-semibold">
+                        {daysWithTrades}
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  <Card className="border shadow-xs">
+                    <CardContent className="p-3.5">
+                      <div className="text-xs text-muted-foreground">תחלופה כוללת</div>
+                      <div className="ltr-num mt-1 text-xl font-semibold">
+                        {totalTurnover.toFixed(0)}%
+                      </div>
+                    </CardContent>
+                  </Card>
+                </div>
+
+                {sortedRebalances.length === 0 ? (
+                  <Card className="border shadow-xs">
+                    <CardContent className="p-8 text-center text-sm text-muted-foreground">
+                      טרם תועדו עסקאות או מחשבות יומיות ביומן המסחר.
+                    </CardContent>
+                  </Card>
+                ) : (
+                  <div className="space-y-3">
+                    {sortedRebalances.map((item) => {
+                      const diffs = Array.isArray(item.trades_diff) ? item.trades_diff : [];
+                      const turnoverNum = Number(item.turnover ?? 0);
+                      return (
+                        <Card key={item.id} className="border shadow-xs">
+                          <CardContent className="space-y-3 p-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="ltr-num text-xs font-semibold text-muted-foreground">
+                                {formatDateIL(`${item.effective_date}T12:00:00Z`)}
+                              </span>
+                              {diffs.length === 0 ? (
+                                <Badge variant="secondary" className="text-[11px] font-normal">
+                                  ללא שינוי בתיק
+                                </Badge>
+                              ) : (
+                                <Badge
+                                  variant="outline"
+                                  className="ltr-num border-primary/30 text-[11px] text-primary"
+                                >
+                                  תחלופה {turnoverNum.toFixed(0)}%
+                                </Badge>
+                              )}
+                            </div>
+
+                            {/* Daily thought / rationale */}
+                            {item.note && (
+                              <p
+                                dir="auto"
+                                className="whitespace-pre-wrap text-sm leading-relaxed text-foreground"
+                              >
+                                {item.note}
+                              </p>
+                            )}
+
+                            {/* Color-coded trade diff chips */}
+                            {diffs.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 border-t pt-2.5">
+                                {diffs.map((d) => {
+                                  const isBuyOrInc =
+                                    d.action === "buy" || d.action === "increase";
+                                  const label =
+                                    d.action === "buy"
+                                      ? `+ ${d.symbol} ${d.newWeight}%`
+                                      : d.action === "sell"
+                                        ? `− ${d.symbol}`
+                                        : d.action === "increase"
+                                          ? `↑ ${d.symbol} ${d.prevWeight}%→${d.newWeight}%`
+                                          : `↓ ${d.symbol} ${d.prevWeight}%→${d.newWeight}%`;
+
+                                  return (
+                                    <span
+                                      key={`${d.symbol}-${d.action}`}
+                                      className={cn(
+                                        "ltr-num inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium",
+                                        isBuyOrInc
+                                          ? "border-gain/30 bg-gain/10 text-gain"
+                                          : "border-loss/30 bg-loss/10 text-loss",
+                                      )}
+                                    >
+                                      {label}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </CardContent>
+                        </Card>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

@@ -2,7 +2,12 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import { getActiveSeason, requireAdmin } from "@/lib/auth";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import type { PortfolioStatus, ProfileRow } from "@/lib/supabase/types";
+import type {
+  AgentApiKeyRow,
+  ParticipantKind,
+  PortfolioStatus,
+  ProfileRow,
+} from "@/lib/supabase/types";
 import { AuthenticatedShell } from "@/components/authenticated-shell";
 import {
   AdminPanel,
@@ -38,12 +43,13 @@ const DEMO_PROFILES: ProfileRow[] = [
 ];
 
 const DEMO_PARTICIPANTS: AdminParticipantSummary[] = [
-  { id: "p-dor", name: "דור", kind: "human", h1Status: "draft", holdingCount: 5 },
-  { id: "p-shoshan", name: "שושן", kind: "human", h1Status: "submitted", holdingCount: 7 },
-  { id: "p-claude", name: "Claude", kind: "bot", h1Status: "none", holdingCount: 0 },
-  { id: "p-spy", name: "SPY", kind: "benchmark", h1Status: "submitted", holdingCount: 1 },
-  { id: "p-qqq", name: "QQQ", kind: "benchmark", h1Status: "submitted", holdingCount: 1 },
-  { id: "p-ta125", name: "TA-125", kind: "benchmark", h1Status: "submitted", holdingCount: 1 },
+  { id: "p-dor", name: "דור", kind: "human", h1Status: "draft", holdingCount: 5, isHidden: false },
+  { id: "p-shoshan", name: "שושן", kind: "human", h1Status: "submitted", holdingCount: 7, isHidden: false },
+  { id: "p-claude", name: "Claude", kind: "bot", h1Status: "none", holdingCount: 0, isHidden: false },
+  { id: "p-steph", name: "סטף הסוחר היומי", kind: "active_bot", h1Status: "none", holdingCount: 0, isHidden: true },
+  { id: "p-spy", name: "SPY", kind: "benchmark", h1Status: "submitted", holdingCount: 1, isHidden: false },
+  { id: "p-qqq", name: "QQQ", kind: "benchmark", h1Status: "submitted", holdingCount: 1, isHidden: false },
+  { id: "p-ta125", name: "TA-125", kind: "benchmark", h1Status: "submitted", holdingCount: 1, isHidden: false },
 ];
 
 const DEMO_UNIVERSE: AdminMarketUniverseItem[] = [
@@ -64,6 +70,7 @@ async function AdminLoader() {
         initialProfiles={DEMO_PROFILES}
         initialParticipants={DEMO_PARTICIPANTS}
         initialMarketUniverse={DEMO_UNIVERSE}
+        initialAgentKeys={[]}
         configured={false}
       />
     );
@@ -73,6 +80,7 @@ async function AdminLoader() {
   let profiles: ProfileRow[] = [];
   let participants: AdminParticipantSummary[] = [];
   let marketUniverse: AdminMarketUniverseItem[] = [];
+  let agentKeys: AgentApiKeyRow[] = [];
 
   if (supabase) {
     const [
@@ -80,6 +88,7 @@ async function AdminLoader() {
       { data: partRows },
       { data: portfolioRows },
       { data: universeRows },
+      { data: keyRows },
     ] = await Promise.all([
       supabase
         .from("profiles")
@@ -87,7 +96,7 @@ async function AdminLoader() {
         .order("created_at", { ascending: false }),
       supabase
         .from("participants")
-        .select("id, name, kind")
+        .select("id, name, kind, is_hidden")
         .eq("season_id", season.id)
         .order("kind", { ascending: true })
         .order("name", { ascending: true }),
@@ -97,10 +106,15 @@ async function AdminLoader() {
         .select("symbol, group_name, hebrew_name, display_order")
         .order("group_name", { ascending: true })
         .order("display_order", { ascending: true }),
+      supabase
+        .from("agent_api_keys")
+        .select("id, participant_id, label, key_prefix, is_active, last_used_at, created_at")
+        .order("created_at", { ascending: false }),
     ]);
 
     profiles = (profileRows ?? []) as ProfileRow[];
     marketUniverse = (universeRows ?? []) as AdminMarketUniverseItem[];
+    agentKeys = (keyRows ?? []) as AgentApiKeyRow[];
 
     const poByParticipant = new Map<string, { id: string; status: PortfolioStatus }>();
     for (const po of portfolioRows ?? []) {
@@ -115,9 +129,10 @@ async function AdminLoader() {
       return {
         id: p.id,
         name: p.name,
-        kind: p.kind as "human" | "benchmark" | "bot",
+        kind: p.kind as ParticipantKind,
         h1Status: po?.status ?? "none",
         holdingCount: 0,
+        isHidden: Boolean(p.is_hidden),
       };
     });
   }
@@ -128,6 +143,7 @@ async function AdminLoader() {
       initialProfiles={profiles}
       initialParticipants={participants}
       initialMarketUniverse={marketUniverse}
+      initialAgentKeys={agentKeys}
       configured={true}
     />
   );
