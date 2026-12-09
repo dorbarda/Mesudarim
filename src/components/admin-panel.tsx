@@ -10,9 +10,11 @@ import {
   DollarSign,
   Edit3,
   Loader2,
+  Lock,
   Plus,
   RefreshCw,
   Shield,
+  Snowflake,
   UserCheck,
   UserX,
   Users,
@@ -26,7 +28,10 @@ import { formatPrice } from "@/lib/format";
 import type { PortfolioStatus, ProfileRow, SeasonRow } from "@/lib/supabase/types";
 import {
   addParticipantAction,
+  lockHalfAction,
   overridePriceAction,
+  recordDelistingAction,
+  runNightlySyncAction,
   setUserApprovalAction,
   updateSeasonDatesAction,
 } from "@/app/admin/actions";
@@ -83,6 +88,12 @@ export function AdminPanel({
     currency: string;
     source: string;
   } | null>(null);
+
+  // Delisting freeze state
+  const [delistSymbol, setDelistSymbol] = useState("");
+  const [delistDate, setDelistDate] = useState("");
+  const [delistPrice, setDelistPrice] = useState("");
+  const [delistReason, setDelistReason] = useState("");
 
   const pendingProfiles = profiles.filter((p) => !p.is_approved && !p.is_admin);
   const approvedProfiles = profiles.filter((p) => p.is_approved || p.is_admin);
@@ -531,6 +542,134 @@ export function AdminPanel({
             <Button type="submit" disabled={isPending} className="gap-1.5">
               {isPending && <Loader2 className="size-4 animate-spin" />}
               <span>שמור מחיר ידני</span>
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+
+      {/* 5. Stage 2 Operations: Nightly Sync & Lock/Entry Prices */}
+      <Card className="border shadow-xs">
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <RefreshCw className="size-4 text-primary" />
+            <span>סנכרון מחירים, צילום יומי ונעילה</span>
+          </CardTitle>
+          <CardDescription>
+            המשימה הלילית רצה אוטומטית כל לילה בחצות (שעון ישראל). ניתן גם להפעיל ידנית כאן.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-wrap gap-2.5">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={isPending}
+            className="gap-1.5"
+            onClick={() => {
+              startTransition(async () => {
+                const res = await runNightlySyncAction();
+                if (!res.ok) {
+                  toast.error(res.error ?? "הסנכרון נכשל");
+                } else {
+                  toast.success(res.summary ?? "הסנכרון הושלם");
+                }
+              });
+            }}
+          >
+            {isPending ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+            <span>הרץ סנכרון מחירים וצילום יומי עכשיו</span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="outline"
+            disabled={isPending}
+            className="gap-1.5"
+            onClick={() => {
+              startTransition(async () => {
+                const res = await lockHalfAction(1, false);
+                if (!res.ok) {
+                  toast.error(res.error ?? "נעילת H1 נכשלה");
+                } else {
+                  toast.success(res.summary ?? "H1 ננעל ומחירי הכניסה נקלטו");
+                }
+              });
+            }}
+          >
+            <Lock className="size-4" />
+            <span>נעל H1 וקלוט מחירי כניסה</span>
+          </Button>
+        </CardContent>
+      </Card>
+
+      {/* 6. Delisting Freeze Manager (PRD §4.12) */}
+      <Card className="border shadow-xs">
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Snowflake className="size-4 text-primary" />
+            <span>הקפאת מניה שנמחקה או נרכשה</span>
+          </CardTitle>
+          <CardDescription>
+            מהתאריך שנקבע המניה קופאת על מחיר הסגירה האחרון שלה והתשואה שלה לא משתנה.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const num = parseFloat(delistPrice);
+              if (!delistSymbol.trim() || !delistDate || Number.isNaN(num) || num <= 0) {
+                toast.error("נא למלא סימול, תאריך ומחיר אחרון חיובי");
+                return;
+              }
+              startTransition(async () => {
+                const res = await recordDelistingAction({
+                  symbol: delistSymbol.trim(),
+                  freezeDate: delistDate,
+                  lastPrice: num,
+                  reason: delistReason,
+                });
+                if (!res.ok) {
+                  toast.error(res.error ?? "שמירת ההקפאה נכשלה");
+                } else {
+                  toast.success(`${delistSymbol.trim().toUpperCase()} הוקפאה על ${num}`);
+                  setDelistSymbol("");
+                  setDelistPrice("");
+                  setDelistReason("");
+                }
+              });
+            }}
+            className="space-y-3"
+          >
+            <div className="grid gap-3 sm:grid-cols-4">
+              <Input
+                value={delistSymbol}
+                onChange={(e) => setDelistSymbol(e.target.value)}
+                placeholder="סימול (למשל ACQ)"
+                className="ltr-num"
+              />
+              <Input
+                type="date"
+                value={delistDate}
+                onChange={(e) => setDelistDate(e.target.value)}
+                className="ltr-num"
+              />
+              <Input
+                type="number"
+                step="any"
+                value={delistPrice}
+                onChange={(e) => setDelistPrice(e.target.value)}
+                placeholder="מחיר אחרון"
+                className="ltr-num"
+              />
+              <Input
+                value={delistReason}
+                onChange={(e) => setDelistReason(e.target.value)}
+                placeholder="סיבה (אופציונלי)"
+              />
+            </div>
+            <Button type="submit" variant="outline" disabled={isPending} className="gap-1.5">
+              <Snowflake className="size-4" />
+              <span>שמור הקפאת מניה</span>
             </Button>
           </form>
         </CardContent>

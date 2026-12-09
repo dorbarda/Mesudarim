@@ -8,6 +8,10 @@ import {
   createServiceRoleClient,
   isSupabaseConfigured,
 } from "@/lib/supabase/server";
+import {
+  lockHalfAndCaptureEntryPrices,
+  syncPricesAndSnapshots,
+} from "@/lib/sync";
 import type { ParticipantKind } from "@/lib/supabase/types";
 
 export interface ActionResult {
@@ -177,6 +181,105 @@ export async function overridePriceAction(input: {
     return { ok: false, error: "שמירת המחיר הידני נכשלה" };
   }
 
+  revalidatePath("/admin");
+  return { ok: true };
+}
+
+export async function runNightlySyncAction(): Promise<
+  ActionResult & { summary?: string }
+> {
+  const { configured } = await requireAdmin();
+  if (!configured || !isSupabaseConfigured()) {
+    return { ok: true, summary: "מצב דמו — סנכרון מדומה הושלם" };
+  }
+
+  const season = await getActiveSeason();
+  const res = await syncPricesAndSnapshots(season.id);
+  revalidatePath("/");
+  revalidatePath("/stocks");
+  revalidatePath("/admin");
+
+  if (!res.ok) {
+    return { ok: false, error: res.errors[0] ?? "הסנכרון נכשל" };
+  }
+
+  return {
+    ok: true,
+    summary: `סונכרנו ${res.symbolsSynced} ניירות (${res.priceRowsUpserted} שורות מחיר), ${res.quotesUpdated} ציטוטים ו-${res.snapshotsUpserted} צילומים יומיים.`,
+  };
+}
+
+export async function lockHalfAction(
+  half: 1 | 2,
+  force = false,
+): Promise<ActionResult & { summary?: string }> {
+  const { configured } = await requireAdmin();
+  if (!configured || !isSupabaseConfigured()) {
+    return { ok: true, summary: `מצב דמו — H${half} ננעל` };
+  }
+
+  const season = await getActiveSeason();
+  const res = await lockHalfAndCaptureEntryPrices(season.id, half, { force });
+  revalidatePath("/");
+  revalidatePath("/portfolio");
+  revalidatePath("/stocks");
+  revalidatePath("/admin");
+
+  if (!res.ok) {
+    return { ok: false, error: res.error ?? "נעילת החצי נכשלה" };
+  }
+
+  return {
+    ok: true,
+    summary: `ננעלו ${res.portfoliosLocked} תיקים ונקלטו ${res.entryPricesCaptured} מחירי כניסה ל-H${half}.`,
+  };
+}
+
+export async function recordDelistingAction(input: {
+  symbol: string;
+  freezeDate: string;
+  lastPrice: number;
+  reason?: string;
+}): Promise<ActionResult> {
+  const { configured } = await requireAdmin();
+  const symbol = normalizeSymbol(input.symbol);
+  if (!symbol) return { ok: false, error: "יש להזין סימול תקין" };
+  if (!(input.lastPrice > 0)) return { ok: false, error: "המחיר האחרון חייב להיות חיובי" };
+  if (!input.freezeDate) return { ok: false, error: "יש לבחור תאריך הקפאה" };
+
+  if (!configured || !isSupabaseConfigured()) {
+    return { ok: true };
+  }
+
+  const supabase = createServiceRoleClient() ?? (await createServerSupabaseClient());
+  if (!supabase) return { ok: false, error: "שגיאת חיבור למסד הנתונים" };
+
+  await supabase.from("instruments").upsert(
+    {
+      symbol,
+      name: symbol,
+      currency: symbol.endsWith(".TA") ? "ILA" : "USD",
+      asset_type: "equity",
+    },
+    { onConflict: "symbol", ignoreDuplicates: true },
+  );
+
+  const { error } = await supabase.from("delistings").upsert(
+    {
+      symbol,
+      freeze_date: input.freezeDate,
+      last_price: input.lastPrice,
+      reason: input.reason?.trim() || null,
+    },
+    { onConflict: "symbol" },
+  );
+
+  if (error) {
+    return { ok: false, error: "שמירת ההקפאה נכשלה" };
+  }
+
+  revalidatePath("/");
+  revalidatePath("/stocks");
   revalidatePath("/admin");
   return { ok: true };
 }

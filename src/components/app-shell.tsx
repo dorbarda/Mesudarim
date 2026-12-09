@@ -7,6 +7,7 @@ import {
   Briefcase,
   LogOut,
   Shield,
+  TrendingUp,
   Trophy,
   User,
 } from "lucide-react";
@@ -29,6 +30,7 @@ export function AppShell({ profile, configured, children }: AppShellProps) {
   const navItems = [
     { href: "/", label: "דירוג", icon: Trophy },
     { href: "/portfolio", label: "התיק שלי", icon: Briefcase },
+    { href: "/stocks", label: "מניות", icon: TrendingUp },
     { href: "/rules", label: "חוקים", icon: BookOpen },
     ...(profile?.is_admin ? [{ href: "/admin", label: "אדמין", icon: Shield }] : []),
   ];
@@ -127,7 +129,7 @@ export function AppShell({ profile, configured, children }: AppShellProps) {
         <div
           className={cn(
             "mx-auto grid max-w-md",
-            navItems.length === 4 ? "grid-cols-4" : "grid-cols-3",
+            navItems.length === 5 ? "grid-cols-5" : "grid-cols-4",
           )}
         >
           {navItems.map((item) => {
