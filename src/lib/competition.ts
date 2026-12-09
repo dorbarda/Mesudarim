@@ -1,4 +1,8 @@
 import {
+  computeActiveTraderNav,
+  type RebalanceSnapshot,
+} from "@/lib/active-trader";
+import {
   halfReturn,
   holdingContribution,
   holdingReturn,
@@ -43,6 +47,7 @@ export interface CompetitionParticipantInput {
   h1Status: PortfolioStatus | "none";
   h1Holdings: CompetitionHoldingInput[];
   h2Holdings?: CompetitionHoldingInput[] | null;
+  dailyRebalances?: RebalanceSnapshot[];
   previousRank?: number | null;
   realizedVolatility?: number | null;
 }
@@ -322,6 +327,35 @@ export function computeLeaderboard(
       .sort((a, b) => b.weight - a.weight)
       .slice(0, 3)
       .map((h) => h.symbol.toUpperCase());
+
+    if (p.kind === "active_bot" && p.dailyRebalances && p.dailyRebalances.length > 0) {
+      const navResult = computeActiveTraderNav({
+        rebalances: p.dailyRebalances,
+        h1EntryDate: ctx.h1EntryDate,
+        h2EntryDate: ctx.h2EntryDate,
+        pricesBySymbol: ctx.pricesBySymbol,
+        instruments: ctx.instruments,
+        delistings: ctx.delistings,
+      });
+
+      return {
+        id: p.id,
+        name: p.name,
+        kind: p.kind,
+        isMe: false,
+        rank: null,
+        rankDelta: null,
+        h1Return: navResult.h1Return,
+        h2Return: navResult.h2Return,
+        totalReturn: navResult.totalReturn,
+        ilsReturn: navResult.ilsReturn,
+        dailyChange: navResult.dailyChange ?? h1.dailyChange,
+        top3Symbols,
+        h1Holdings: h1.evaluated,
+        h2Holdings: h2.evaluated,
+        h1Status: p.h1Status,
+      };
+    }
 
     const tot = h1.halfRet !== null ? totalReturn(h1.halfRet, h2.halfRet) : null;
     const totIls =

@@ -41,7 +41,8 @@ export async function proxy(request: NextRequest) {
     pathname === "/manifest.webmanifest" ||
     pathname.startsWith("/auth/") ||
     pathname.startsWith("/api/prices/check") ||
-    pathname.startsWith("/api/cron/");
+    pathname.startsWith("/api/cron/") ||
+    pathname.startsWith("/api/agent/");
 
   if (!user && !isPublicPath) {
     const loginUrl = request.nextUrl.clone();

@@ -287,6 +287,14 @@ export function LeaderboardView({
                           בוט
                         </Badge>
                       )}
+                      {entry.kind === "active_bot" && (
+                        <Badge
+                          variant="outline"
+                          className="h-4 border-primary/40 bg-primary/10 px-1.5 text-[10px] text-primary"
+                        >
+                          סוחר יומי · AI
+                        </Badge>
+                      )}
                     </div>
 
                     {/* Top 3 holding chips on mobile */}

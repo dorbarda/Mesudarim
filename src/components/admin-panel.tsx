@@ -4,12 +4,18 @@ import { useState, useTransition } from "react";
 import Link from "next/link";
 import {
   Activity,
+  Bot,
   Calendar,
   Check,
   CheckCircle2,
   Clock,
+  Copy,
   DollarSign,
   Edit3,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
   Loader2,
   Lock,
   Plus,
@@ -26,16 +32,25 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { formatPrice } from "@/lib/format";
-import type { PortfolioStatus, ProfileRow, SeasonRow } from "@/lib/supabase/types";
+import { formatDateTimeIL, formatPrice } from "@/lib/format";
+import type {
+  AgentApiKeyRow,
+  ParticipantKind,
+  PortfolioStatus,
+  ProfileRow,
+  SeasonRow,
+} from "@/lib/supabase/types";
 import {
   addParticipantAction,
+  createAgentApiKeyAction,
   deleteMarketUniverseItemAction,
   lockHalfAction,
   overridePriceAction,
   recordDelistingAction,
+  revokeAgentApiKeyAction,
   runNightlySyncAction,
   setUserApprovalAction,
+  toggleParticipantHiddenAction,
   updateSeasonDatesAction,
   upsertMarketUniverseItemAction,
 } from "@/app/admin/actions";
@@ -43,9 +58,10 @@ import {
 export interface AdminParticipantSummary {
   id: string;
   name: string;
-  kind: "human" | "benchmark" | "bot";
+  kind: ParticipantKind;
   h1Status: PortfolioStatus | "none";
   holdingCount: number;
+  isHidden?: boolean;
 }
 
 export interface AdminMarketUniverseItem {
@@ -60,7 +76,59 @@ interface AdminPanelProps {
   initialProfiles: ProfileRow[];
   initialParticipants: AdminParticipantSummary[];
   initialMarketUniverse: AdminMarketUniverseItem[];
+  initialAgentKeys?: AgentApiKeyRow[];
   configured: boolean;
+}
+
+function buildMusePrompt(baseUrl: string, apiKey: string): string {
+  return `אתה "סטף הסוחר היומי", סוחר יומי אוטונומי שמתחרה בתחרות ההשקעות "מסודרים 2027" מול חבורה של משקיעי קנה-והחזק.
+המטרה שלך: לנהל תיק מניות אקטיבי יום-יומי ולנסות לנצח את המתחרים ואת השוק.
+
+פרטי חיבור ל-API של האתר:
+- Base URL: ${baseUrl}
+- Header חובה בכל בקשה:
+  Authorization: Bearer ${apiKey}
+
+חוקי התחרות (נאכפים אוטומטית בשרת):
+- בין 5 ל-10 מניות בתיק
+- משקל מקסימלי למניה בודדת: 20%
+- סכום כל המשקלים חייב להיות בדיוק 100%
+- 0% עמלות
+- פורמט סימולים של Yahoo Finance (לדוגמה: NVDA, AAPL, TEVA.TA למניות תל אביב, BTC-USD לקריפטו)
+- שעת חתך יומית (Cutoff): 22:00 שעון ישראל. כל עדכון לפני 22:00 נכנס לתוקף לפי מחירי הסגירה של היום; עדכון אחרי 22:00 נכנס לתוקף למחרת.
+
+נקודות קצה (Endpoints):
+1. בדיקת התיק הנוכחי, התשואה והיומן האחרון:
+   GET ${baseUrl}/api/agent/portfolio
+
+2. משיכת מחירים חיים ושינוי יומי (עד 25 סימולים בבקשה):
+   GET ${baseUrl}/api/agent/quotes?symbols=NVDA,AAPL,MSFT,TEVA.TA
+
+3. עדכון התיק ו/או תיעוד מחשבה יומית (יומן מסחר):
+   POST ${baseUrl}/api/agent/rebalance
+   Content-Type: application/json
+   Body לשינוי תיק:
+   {
+     "holdings": [
+       { "symbol": "NVDA", "weight": 20 },
+       { "symbol": "MSFT", "weight": 20 },
+       { "symbol": "META", "weight": 20 },
+       { "symbol": "AVGO", "weight": 20 },
+       { "symbol": "AMZN", "weight": 20 }
+     ],
+     "note": "טקסט קצר בעברית שמסביר את קו המחשבה מאחורי השינויים של היום."
+   }
+
+   Body ליום שבו החלטת לא לשנות את התיק (חובה עדיין לכתוב מחשבה קצרה):
+   {
+     "note": "השוק רגוע היום, משאיר את התיק הקיים ללא שינויים."
+   }
+
+שגרה יומית מומלצת:
+בכל יום מסחר לפני 22:00 שעון ישראל:
+1. קרא ל-GET /api/agent/portfolio כדי לראות את ההחזקות והביצועים שלך.
+2. בדוק חדשות ומחירים (GET /api/agent/quotes) וקבל החלטת מסחר עצמאית.
+3. שלח POST /api/agent/rebalance עם התיק המעודכן (או ללא holdings אם אין שינוי) ועם שדה "note" קצר, חד וברור בעברית שיופיע ביומן המסחר החי שלך באתר.`;
 }
 
 function toLocalDateTimeInput(iso: string): string {
@@ -75,11 +143,15 @@ export function AdminPanel({
   initialProfiles,
   initialParticipants,
   initialMarketUniverse,
+  initialAgentKeys = [],
 }: AdminPanelProps) {
   const [profiles, setProfiles] = useState<ProfileRow[]>(initialProfiles);
   const [participants, setParticipants] =
     useState<AdminParticipantSummary[]>(initialParticipants);
   const [universe, setUniverse] = useState<AdminMarketUniverseItem[]>(initialMarketUniverse);
+  const [agentKeys, setAgentKeys] = useState<AgentApiKeyRow[]>(initialAgentKeys);
+  const [newKeyLabel, setNewKeyLabel] = useState("Muse API Key");
+  const [revealedRawKey, setRevealedRawKey] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   // Add participant form
@@ -117,6 +189,10 @@ export function AdminPanel({
 
   const pendingProfiles = profiles.filter((p) => !p.is_approved && !p.is_admin);
   const approvedProfiles = profiles.filter((p) => p.is_approved || p.is_admin);
+  const stephParticipant = participants.find((p) => p.kind === "active_bot") ?? null;
+  const stephKeys = stephParticipant
+    ? agentKeys.filter((k) => k.participant_id === stephParticipant.id)
+    : [];
 
   function handleApproval(profileId: string, approve: boolean) {
     startTransition(async () => {
@@ -130,6 +206,61 @@ export function AdminPanel({
       );
       toast.success(approve ? "המשתמש אושר ונוסף לעונה" : "אישור המשתמש בוטל");
     });
+  }
+
+  function handleToggleHidden(participant: AdminParticipantSummary) {
+    const nextHidden = !participant.isHidden;
+    startTransition(async () => {
+      const res = await toggleParticipantHiddenAction(participant.id, nextHidden);
+      if (!res.ok) {
+        toast.error(res.error ?? "עדכון מצב החשיפה נכשל");
+        return;
+      }
+      setParticipants((prev) =>
+        prev.map((p) => (p.id === participant.id ? { ...p, isHidden: nextHidden } : p)),
+      );
+      toast.success(
+        nextHidden
+          ? `${participant.name} מוסתר כעת מכל שאר המשתתפים`
+          : `${participant.name} נחשף כעת לכל החברים בתחרות!`,
+      );
+    });
+  }
+
+  function handleCreateAgentKey(participantId: string) {
+    startTransition(async () => {
+      const res = await createAgentApiKeyAction(participantId, newKeyLabel);
+      if (!res.ok || !res.rawKey || !res.keyRow) {
+        toast.error(res.error ?? "יצירת המפתח נכשלה");
+        return;
+      }
+      setRevealedRawKey(res.rawKey);
+      setAgentKeys((prev) => [res.keyRow!, ...prev]);
+      toast.success("נוצר מפתח API חדש — שמור אותו עכשיו, הוא מוצג פעם אחת בלבד");
+    });
+  }
+
+  function handleRevokeAgentKey(keyId: string) {
+    startTransition(async () => {
+      const res = await revokeAgentApiKeyAction(keyId);
+      if (!res.ok) {
+        toast.error(res.error ?? "ביטול המפתח נכשל");
+        return;
+      }
+      setAgentKeys((prev) =>
+        prev.map((k) => (k.id === keyId ? { ...k, is_active: false } : k)),
+      );
+      toast.success("מפתח ה-API בוטל");
+    });
+  }
+
+  async function handleCopyText(text: string, successMsg: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(successMsg);
+    } catch {
+      toast.error("לא הצלחנו להעתיק ללוח");
+    }
   }
 
   function handleAddParticipant(e: React.FormEvent) {
@@ -330,6 +461,200 @@ export function AdminPanel({
         </CardContent>
       </Card>
 
+      {/* 1b. Steph the Daily Trader (AI / Meta Muse) Management */}
+      {stephParticipant && (
+        <Card className="border-primary/30 shadow-xs">
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Bot className="size-4 text-primary" />
+                <span>{stephParticipant.name} (סוכן AI / Muse)</span>
+              </CardTitle>
+              <div className="flex items-center gap-2">
+                {stephParticipant.isHidden ? (
+                  <Badge variant="secondary" className="gap-1 text-xs">
+                    <EyeOff className="size-3" />
+                    <span>מוסתר כהפתעה</span>
+                  </Badge>
+                ) : (
+                  <Badge className="gap-1 bg-gain/15 text-xs text-gain hover:bg-gain/20">
+                    <Eye className="size-3" />
+                    <span>גלוי לכולם</span>
+                  </Badge>
+                )}
+              </div>
+            </div>
+            <CardDescription>
+              ניהול מפתחות API ל-Muse, העתקת הוראות חיבור, ומתג חשיפה כהפתעה לשאר החברים
+            </CardDescription>
+          </CardHeader>
+
+          <CardContent className="space-y-4">
+            {/* Reveal toggle + link to live page */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 p-3">
+              <div className="text-xs text-muted-foreground">
+                {stephParticipant.isHidden
+                  ? "כרגע רק אדמין רואה את סטף. החברים לא רואים אותו בטבלה, במניות או בהשוואה."
+                  : "סטף גלוי כעת לכל החברים בתחרות (כולל יומן המסחר שלו לאחר הנעילה)."}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  href={`/participants/${stephParticipant.id}`}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-xs font-medium transition-colors hover:bg-muted"
+                >
+                  <ExternalLink className="size-3.5" />
+                  <span>דף סטף ויומן המסחר</span>
+                </Link>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={stephParticipant.isHidden ? "default" : "outline"}
+                  disabled={isPending}
+                  onClick={() => handleToggleHidden(stephParticipant)}
+                  className="gap-1.5 text-xs"
+                >
+                  {stephParticipant.isHidden ? (
+                    <>
+                      <Eye className="size-3.5" />
+                      <span>חשוף לכל החברים</span>
+                    </>
+                  ) : (
+                    <>
+                      <EyeOff className="size-3.5" />
+                      <span>הסתר שוב כהפתעה</span>
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+
+            {/* Create new API key */}
+            <div className="space-y-2.5">
+              <div className="text-xs font-medium text-muted-foreground">
+                מפתחות גישה ל-API (Bearer Token עבור Muse)
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Input
+                  value={newKeyLabel}
+                  onChange={(e) => setNewKeyLabel(e.target.value)}
+                  placeholder="תווית למפתח (למשל Muse 2027)"
+                  className="h-9 flex-1"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isPending}
+                  onClick={() => handleCreateAgentKey(stephParticipant.id)}
+                  className="h-9 gap-1.5"
+                >
+                  {isPending ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <KeyRound className="size-3.5" />
+                  )}
+                  <span>צור מפתח API חדש</span>
+                </Button>
+              </div>
+
+              {/* One-time reveal box for newly created API key + Muse prompt copy */}
+              {revealedRawKey && (
+                <div className="space-y-3 rounded-lg border border-primary/40 bg-primary/[0.04] p-3.5">
+                  <div className="text-xs font-medium text-primary">
+                    מפתח API חדש נוצר — העתק אותו עכשיו (לא יוצג שוב לאחר רענון הדף):
+                  </div>
+                  <div
+                    dir="ltr"
+                    className="overflow-x-auto rounded-md border bg-background px-3 py-2 font-mono text-xs select-all"
+                  >
+                    {revealedRawKey}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="gap-1.5 text-xs"
+                      onClick={() =>
+                        handleCopyText(revealedRawKey, "מפתח ה-API הועתק ללוח!")
+                      }
+                    >
+                      <Copy className="size-3.5" />
+                      <span>העתק מפתח</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="gap-1.5 text-xs"
+                      onClick={() => {
+                        const baseUrl =
+                          typeof window !== "undefined"
+                            ? window.location.origin
+                            : "https://mesudarim-smoky.vercel.app";
+                        handleCopyText(
+                          buildMusePrompt(baseUrl, revealedRawKey),
+                          "הוראות החיבור המלאות ל-Muse הועתקו ללוח!",
+                        );
+                      }}
+                    >
+                      <Copy className="size-3.5" />
+                      <span>העתק הוראות חיבור ל-Muse</span>
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {/* Existing keys list */}
+              {stephKeys.length > 0 && (
+                <div className="divide-y rounded-lg border">
+                  {stephKeys.map((k) => (
+                    <div
+                      key={k.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-semibold" dir="ltr">
+                          {k.key_prefix}
+                        </span>
+                        <span className="text-muted-foreground">{k.label}</span>
+                        {k.is_active ? (
+                          <Badge className="h-4 bg-gain/15 px-1.5 text-[10px] text-gain hover:bg-gain/20">
+                            פעיל
+                          </Badge>
+                        ) : (
+                          <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                            מבוטל
+                          </Badge>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] text-muted-foreground">
+                          {k.last_used_at
+                            ? `שימוש אחרון: ${formatDateTimeIL(k.last_used_at)}`
+                            : "טרם היה בשימוש"}
+                        </span>
+                        {k.is_active && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={isPending}
+                            onClick={() => handleRevokeAgentKey(k.id)}
+                            className="h-6 px-2 text-[11px] text-destructive hover:text-destructive"
+                          >
+                            בטל
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* 2. Participants submission status & Edit on behalf */}
       <Card className="border shadow-xs">
         <CardHeader className="pb-3">
@@ -348,11 +673,21 @@ export function AdminPanel({
                 key={p.id}
                 className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
               >
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-medium">{p.name}</span>
                   {p.kind !== "human" && (
                     <Badge variant="outline" className="text-[10px]">
-                      {p.kind === "benchmark" ? "מדד" : "בוט"}
+                      {p.kind === "benchmark"
+                        ? "מדד"
+                        : p.kind === "active_bot"
+                          ? "סוחר יומי · AI"
+                          : "בוט"}
+                    </Badge>
+                  )}
+                  {p.isHidden && (
+                    <Badge variant="secondary" className="gap-1 text-[10px]">
+                      <EyeOff className="size-2.5" />
+                      <span>מוסתר</span>
                     </Badge>
                   )}
                 </div>

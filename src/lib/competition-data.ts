@@ -17,7 +17,12 @@ import {
   createServerSupabaseClient,
   isSupabaseConfigured,
 } from "@/lib/supabase/server";
-import type { ParticipantKind, PortfolioStatus, SeasonRow } from "@/lib/supabase/types";
+import type {
+  DailyRebalanceRow,
+  ParticipantKind,
+  PortfolioStatus,
+  SeasonRow,
+} from "@/lib/supabase/types";
 
 export interface CompetitionSnapshotData {
   season: SeasonRow;
@@ -27,6 +32,7 @@ export interface CompetitionSnapshotData {
   allStocks: StockSummaryRow[];
   highlights: LeaderboardHighlights;
   chartSeries: SnapshotSeriesPoint[];
+  rebalancesByParticipant: Record<string, DailyRebalanceRow[]>;
   lastPriceUpdatedAt: string | null;
 }
 
@@ -150,6 +156,7 @@ const DEMO_FALLBACK_DATA: Omit<CompetitionSnapshotData, "season" | "h1Locked" | 
   allStocks: [],
   highlights: { bestStock: null, worstStock: null, top5Stocks: [] },
   chartSeries: [],
+  rebalancesByParticipant: {},
   lastPriceUpdatedAt: null,
 };
 
@@ -189,10 +196,11 @@ export async function loadCompetitionData(
     { data: quoteRows },
     { data: delistRows },
     { data: snapshotRows },
+    { data: rebalanceRows },
   ] = await Promise.all([
     supabase
       .from("participants")
-      .select("id, name, kind, user_id")
+      .select("id, name, kind, user_id, is_hidden")
       .eq("season_id", season.id)
       .order("name", { ascending: true }),
     supabase.from("portfolios").select("id, participant_id, half, status"),
@@ -213,6 +221,10 @@ export async function loadCompetitionData(
       .from("daily_snapshots")
       .select("participant_id, snapshot_date, total_return, rank")
       .order("snapshot_date", { ascending: true }),
+    supabase
+      .from("daily_rebalances")
+      .select("id, participant_id, effective_date, holdings, trades_diff, turnover, note, created_at, updated_at")
+      .order("effective_date", { ascending: false }),
   ]);
 
   const poIds = (poRows ?? []).map((p) => p.id);
@@ -230,6 +242,26 @@ export async function loadCompetitionData(
     const arr = holdingsByPo.get(h.portfolio_id) ?? [];
     arr.push({ symbol: h.symbol, weight: Number(h.weight) });
     holdingsByPo.set(h.portfolio_id, arr);
+  }
+
+  const rebalancesByParticipant: Record<string, DailyRebalanceRow[]> = {};
+  for (const r of rebalanceRows ?? []) {
+    const row: DailyRebalanceRow = {
+      id: r.id,
+      participant_id: r.participant_id,
+      effective_date: r.effective_date,
+      holdings: Array.isArray(r.holdings)
+        ? (r.holdings as { symbol: string; weight: number }[])
+        : [],
+      trades_diff: Array.isArray(r.trades_diff) ? r.trades_diff : [],
+      turnover: Number(r.turnover ?? 0),
+      note: r.note,
+      created_at: r.created_at,
+      updated_at: r.updated_at,
+    };
+    const arr = rebalancesByParticipant[r.participant_id] ?? [];
+    arr.push(row);
+    rebalancesByParticipant[r.participant_id] = arr;
   }
 
   // Determine previous snapshot rank per participant (second-to-last distinct snapshot date)
@@ -269,6 +301,7 @@ export async function loadCompetitionData(
   const participants: CompetitionParticipantInput[] = (partRows ?? []).map((p) => {
     const h1Po = (poRows ?? []).find((po) => po.participant_id === p.id && po.half === 1);
     const h2Po = (poRows ?? []).find((po) => po.participant_id === p.id && po.half === 2);
+    const rebs = rebalancesByParticipant[p.id] ?? [];
     return {
       id: p.id,
       name: p.name,
@@ -277,6 +310,11 @@ export async function loadCompetitionData(
       h1Status: (h1Po?.status as PortfolioStatus) ?? "none",
       h1Holdings: h1Po ? holdingsByPo.get(h1Po.id) ?? [] : [],
       h2Holdings: h2Po ? holdingsByPo.get(h2Po.id) ?? [] : null,
+      dailyRebalances: rebs.map((r) => ({
+        effectiveDate: r.effective_date,
+        holdings: r.holdings,
+        note: r.note,
+      })),
       previousRank: prevRankByParticipant.get(p.id) ?? null,
       realizedVolatility: realizedVolByParticipant.get(p.id) ?? null,
     };
@@ -358,6 +396,7 @@ export async function loadCompetitionData(
     allStocks,
     highlights,
     chartSeries,
+    rebalancesByParticipant,
     lastPriceUpdatedAt,
   };
 }

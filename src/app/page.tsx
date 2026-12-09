@@ -137,6 +137,14 @@ async function HomeContent() {
                       בוט
                     </Badge>
                   )}
+                  {p.kind === "active_bot" && (
+                    <Badge
+                      variant="outline"
+                      className="border-primary/40 bg-primary/10 text-[10px] text-primary"
+                    >
+                      סוחר יומי · AI
+                    </Badge>
+                  )}
                 </div>
 
                 {p.h1Status === "submitted" || p.h1Status === "locked" ? (
