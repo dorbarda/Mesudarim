@@ -39,7 +39,8 @@ export async function proxy(request: NextRequest) {
     pathname === "/login" ||
     pathname === "/rules" ||
     pathname.startsWith("/auth/") ||
-    pathname.startsWith("/api/prices/check");
+    pathname.startsWith("/api/prices/check") ||
+    pathname.startsWith("/api/cron/");
 
   if (!user && !isPublicPath) {
     const loginUrl = request.nextUrl.clone();
