@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
   fetchInstrumentMetadata,
+  fetchQuotes,
   normalizeSymbol,
   searchInstruments,
   type InstrumentSearchResult,
@@ -27,6 +28,27 @@ const POPULAR_FALLBACK: InstrumentSearchResult[] = [
   { symbol: "BTC-USD", name: "Bitcoin USD", exchange: "CCC", currency: "USD", assetType: "crypto", sector: "Crypto", country: "Global" },
 ];
 
+async function attachLivePrices(
+  items: InstrumentSearchResult[],
+): Promise<InstrumentSearchResult[]> {
+  if (items.length === 0) return items;
+  try {
+    const { quotes } = await fetchQuotes(items.map((i) => i.symbol));
+    return items.map((item) => {
+      const q = quotes.get(normalizeSymbol(item.symbol));
+      if (!q) return item;
+      return {
+        ...item,
+        currency: q.currency || item.currency,
+        price: q.price,
+        dailyChange: q.dailyChange,
+      };
+    });
+  } catch {
+    return items;
+  }
+}
+
 export async function GET(request: NextRequest) {
   const q = request.nextUrl.searchParams.get("q")?.trim() ?? "";
   const enrichSymbol = request.nextUrl.searchParams.get("enrich")?.trim();
@@ -42,13 +64,15 @@ export async function GET(request: NextRequest) {
   }
 
   if (!q) {
-    return NextResponse.json({ results: POPULAR_FALLBACK.slice(0, 8) });
+    const withPrices = await attachLivePrices(POPULAR_FALLBACK.slice(0, 8));
+    return NextResponse.json({ results: withPrices });
   }
 
   try {
     const live = await searchInstruments(q);
     if (live.length > 0) {
-      return NextResponse.json({ results: live });
+      const withPrices = await attachLivePrices(live);
+      return NextResponse.json({ results: withPrices });
     }
   } catch {
     // Fall through to local catalog
@@ -63,5 +87,6 @@ export async function GET(request: NextRequest) {
       item.name.toLowerCase().includes(lower),
   );
 
-  return NextResponse.json({ results: localMatches });
+  const withPrices = await attachLivePrices(localMatches);
+  return NextResponse.json({ results: withPrices });
 }

@@ -26,6 +26,8 @@ export interface InstrumentSearchResult {
   assetType: AssetType;
   sector: string | null;
   country: string | null;
+  price?: number | null;
+  dailyChange?: number | null;
 }
 
 export interface SheetFallbackRow {
