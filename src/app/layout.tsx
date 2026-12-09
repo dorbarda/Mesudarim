@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
 import { Rubik } from "next/font/google";
-import { ThemeProvider } from "next-themes";
 import "./globals.css";
 import { cn } from "@/lib/utils";
-import { Toaster } from "@/components/ui/sonner";
+import { Providers } from "@/components/providers";
 
 const rubik = Rubik({
   variable: "--font-rubik",
@@ -24,10 +23,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={cn("h-full", "antialiased", rubik.variable, "font-sans")}
     >
       <body className="min-h-full flex flex-col">
-        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
-          {children}
-          <Toaster position="top-center" dir="rtl" />
-        </ThemeProvider>
+        <Providers>{children}</Providers>
       </body>
     </html>
   );
