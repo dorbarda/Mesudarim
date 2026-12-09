@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { halfReturn, ilsAdjustedReturn, rankParticipants, totalReturn } from "./scoring";
+import {
+  halfReturn,
+  holdingReturn,
+  ilsAdjustedReturn,
+  rankParticipants,
+  totalReturn,
+} from "./scoring";
 
 const pct2 = (x: number) => Math.round(x * 10000) / 100;
 const mk = (rows: [number, number, number][]) =>
@@ -54,5 +60,26 @@ describe("rankParticipants", () => {
     const m = Object.fromEntries(r.map((x) => [x.id, x.rank]));
     expect(m).toEqual({ b: 1, a: 2, c: 2, d: 4 });
     expect(r[0].id).toBe("b");
+  });
+
+  it("breaks 2-decimal ties by lower realized volatility (PRD §4.14)", () => {
+    const r = rankParticipants([
+      { id: "highVol", total: 0.12341, volatility: 0.35 },
+      { id: "lowVol", total: 0.12344, volatility: 0.18 },
+      { id: "other", total: 0.05, volatility: 0.1 },
+    ]);
+    expect(r.map((x) => [x.id, x.rank])).toEqual([
+      ["lowVol", 1],
+      ["highVol", 2],
+      ["other", 3],
+    ]);
+  });
+});
+
+describe("holdingReturn (delisting freeze)", () => {
+  it("uses frozenPrice instead of currentPrice when delisted (PRD §4.12)", () => {
+    expect(
+      holdingReturn({ entryPrice: 100, currentPrice: 0.01, frozenPrice: 125 }),
+    ).toBeCloseTo(0.25, 10);
   });
 });

@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { Rubik } from "next/font/google";
+import { ThemeProvider } from "next-themes";
 import "./globals.css";
 import { cn } from "@/lib/utils";
+import { Toaster } from "@/components/ui/sonner";
 
 const rubik = Rubik({
   variable: "--font-rubik",
@@ -15,8 +17,18 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="he" dir="rtl" className={cn("h-full", "antialiased", rubik.variable, "font-sans")}>
-      <body className="min-h-full flex flex-col">{children}</body>
+    <html
+      lang="he"
+      dir="rtl"
+      suppressHydrationWarning
+      className={cn("h-full", "antialiased", rubik.variable, "font-sans")}
+    >
+      <body className="min-h-full flex flex-col">
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+          {children}
+          <Toaster position="top-center" dir="rtl" />
+        </ThemeProvider>
+      </body>
     </html>
   );
 }
