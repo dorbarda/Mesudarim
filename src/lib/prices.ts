@@ -200,8 +200,89 @@ function inferCurrencyFromSymbol(symbol: string): string {
   return "USD";
 }
 
+const YAHOO_HOSTS = [
+  "https://query1.finance.yahoo.com",
+  "https://query2.finance.yahoo.com",
+];
+
+interface YahooChartMeta {
+  regularMarketPrice?: number;
+  chartPreviousClose?: number;
+  previousClose?: number;
+  currency?: string;
+  shortName?: string;
+  longName?: string;
+  fullExchangeName?: string;
+  exchangeName?: string;
+}
+
+interface YahooChartResponse {
+  chart?: {
+    result?: {
+      meta?: YahooChartMeta;
+      timestamp?: number[];
+      indicators?: {
+        quote?: { close?: (number | null)[] }[];
+        adjclose?: { adjclose?: (number | null)[] }[];
+      };
+    }[];
+  };
+}
+
+async function fetchYahooChartRaw(
+  symbol: string,
+  queryString: string,
+): Promise<{ result: NonNullable<NonNullable<YahooChartResponse["chart"]>["result"]>[number] | null; error?: string }> {
+  let lastError = "unknown";
+  for (const host of YAHOO_HOSTS) {
+    try {
+      const url = `${host}/v8/finance/chart/${encodeURIComponent(symbol)}?${queryString}`;
+      const res = await fetch(url, {
+        headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        lastError = `${host} HTTP ${res.status}`;
+        continue;
+      }
+      const json = (await res.json()) as YahooChartResponse;
+      const first = json?.chart?.result?.[0];
+      if (first) return { result: first };
+      lastError = `${host} empty result`;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+  return { result: null, error: lastError };
+}
+
+async function fetchDirectYahooQuote(symbol: string): Promise<{ quote: QuoteData | null; error?: string }> {
+  const { result, error } = await fetchYahooChartRaw(symbol, "range=5d&interval=1d");
+  const meta = result?.meta;
+  if (!meta || typeof meta.regularMarketPrice !== "number" || !(meta.regularMarketPrice > 0)) {
+    return { quote: null, error: error ?? "no regularMarketPrice" };
+  }
+  const prev = meta.previousClose ?? meta.chartPreviousClose;
+  const dailyChange =
+    typeof prev === "number" && prev > 0 ? meta.regularMarketPrice / prev - 1 : null;
+
+  return {
+    quote: {
+      symbol,
+      price: meta.regularMarketPrice,
+      dailyChange,
+      currency: meta.currency || inferCurrencyFromSymbol(symbol),
+      name: meta.shortName || meta.longName || symbol,
+      exchange: meta.fullExchangeName || meta.exchangeName || null,
+      source: "yahoo",
+      asOf: new Date().toISOString(),
+    },
+  };
+}
+
 /**
- * Fetches a single quote from Yahoo Finance, falling back to Google Sheets CSV if configured.
+ * Fetches a single quote from Yahoo Finance (with crumb-free v8/chart fallback)
+ * and falls back to Google Sheets CSV if configured.
  */
 export async function fetchQuote(
   rawSymbol: string,
@@ -220,33 +301,55 @@ export async function fetchQuote(
 ): Promise<QuoteData | null> {
   const symbol = normalizeSymbol(rawSymbol);
 
-  try {
-    const quoteFn =
-      deps?.yahooQuote ??
-      (async (sym: string) => {
-        const yf = getYahooClient();
-        const q = await yf.quote(sym);
-        return q ?? null;
-      });
-
-    const q = await quoteFn(symbol);
-    if (q && typeof q.regularMarketPrice === "number" && q.regularMarketPrice > 0) {
-      return {
-        symbol,
-        price: q.regularMarketPrice,
-        dailyChange:
-          typeof q.regularMarketChangePercent === "number"
-            ? q.regularMarketChangePercent / 100
-            : null,
-        currency: q.currency || inferCurrencyFromSymbol(symbol),
-        name: q.shortName || q.longName || symbol,
-        exchange: q.fullExchangeName || q.exchange || null,
-        source: "yahoo",
-        asOf: new Date().toISOString(),
-      };
+  // If custom yahooQuote dependency is injected (unit tests), use it directly
+  if (deps?.yahooQuote) {
+    try {
+      const q = await deps.yahooQuote(symbol);
+      if (q && typeof q.regularMarketPrice === "number" && q.regularMarketPrice > 0) {
+        return {
+          symbol,
+          price: q.regularMarketPrice,
+          dailyChange:
+            typeof q.regularMarketChangePercent === "number"
+              ? q.regularMarketChangePercent / 100
+              : null,
+          currency: q.currency || inferCurrencyFromSymbol(symbol),
+          name: q.shortName || q.longName || symbol,
+          exchange: q.fullExchangeName || q.exchange || null,
+          source: "yahoo",
+          asOf: new Date().toISOString(),
+        };
+      }
+    } catch {
+      // Fall through to sheets
     }
-  } catch {
-    // Fall through to Google Sheets fallback
+  } else {
+    // 1. Primary: crumb-free Yahoo v8 chart endpoint (reliable on serverless/Vercel)
+    const direct = await fetchDirectYahooQuote(symbol);
+    if (direct.quote) return direct.quote;
+
+    // 2. Secondary: yahoo-finance2 quote
+    try {
+      const yf = getYahooClient();
+      const q = await yf.quote(symbol);
+      if (q && typeof q.regularMarketPrice === "number" && q.regularMarketPrice > 0) {
+        return {
+          symbol,
+          price: q.regularMarketPrice,
+          dailyChange:
+            typeof q.regularMarketChangePercent === "number"
+              ? q.regularMarketChangePercent / 100
+              : null,
+          currency: q.currency || inferCurrencyFromSymbol(symbol),
+          name: q.shortName || q.longName || symbol,
+          exchange: q.fullExchangeName || q.exchange || null,
+          source: "yahoo",
+          asOf: new Date().toISOString(),
+        };
+      }
+    } catch {
+      // Fall through to sheets
+    }
   }
 
   const sheets = deps?.sheetsMap ? await deps.sheetsMap() : await fetchSheetsFallbackMap();
@@ -268,6 +371,80 @@ export async function fetchQuote(
 }
 
 /**
+ * Fetches multiple quotes efficiently (single batched yahoo-finance2 call first,
+ * falling back to crumb-free v8/chart and then Google Sheets CSV for any missing symbols).
+ */
+export async function fetchQuotes(
+  rawSymbols: string[],
+): Promise<{ quotes: Map<string, QuoteData>; errors: Record<string, string> }> {
+  const symbols = [...new Set(rawSymbols.map(normalizeSymbol).filter(Boolean))];
+  const quotes = new Map<string, QuoteData>();
+  const errors: Record<string, string> = {};
+  if (symbols.length === 0) return { quotes, errors };
+
+  // 1. Try single batched yahoo-finance2 quote call
+  try {
+    const yf = getYahooClient();
+    const batch = await yf.quote(symbols);
+    const list = Array.isArray(batch) ? batch : batch ? [batch] : [];
+    for (const q of list) {
+      if (q?.symbol && typeof q.regularMarketPrice === "number" && q.regularMarketPrice > 0) {
+        const sym = normalizeSymbol(q.symbol);
+        quotes.set(sym, {
+          symbol: sym,
+          price: q.regularMarketPrice,
+          dailyChange:
+            typeof q.regularMarketChangePercent === "number"
+              ? q.regularMarketChangePercent / 100
+              : null,
+          currency: q.currency || inferCurrencyFromSymbol(sym),
+          name: q.shortName || q.longName || sym,
+          exchange: q.fullExchangeName || q.exchange || null,
+          source: "yahoo",
+          asOf: new Date().toISOString(),
+        });
+      }
+    }
+  } catch (err) {
+    errors._batch = err instanceof Error ? err.message : String(err);
+  }
+
+  // 2. For any missing symbols, try crumb-free direct v8/chart sequentially to avoid 429 burst
+  const missingAfterBatch = symbols.filter((s) => !quotes.has(s));
+  for (const sym of missingAfterBatch) {
+    const direct = await fetchDirectYahooQuote(sym);
+    if (direct.quote) {
+      quotes.set(sym, direct.quote);
+    } else if (direct.error) {
+      errors[sym] = direct.error;
+    }
+  }
+
+  // 3. Google Sheets fallback for any still-missing symbols
+  const missingAfterDirect = symbols.filter((s) => !quotes.has(s));
+  if (missingAfterDirect.length > 0) {
+    const sheets = await fetchSheetsFallbackMap();
+    for (const sym of missingAfterDirect) {
+      const fb = sheets.get(sym);
+      if (fb) {
+        quotes.set(sym, {
+          symbol: sym,
+          price: fb.price,
+          dailyChange: null,
+          currency: fb.currency,
+          name: sym,
+          exchange: null,
+          source: "sheets",
+          asOf: fb.updatedAt ?? new Date().toISOString(),
+        });
+      }
+    }
+  }
+
+  return { quotes, errors };
+}
+
+/**
  * Fetches daily historical closes + adjClose from Yahoo Finance chart API.
  * Always returns both close and adjClose from the same pull (PRD §5).
  */
@@ -277,8 +454,47 @@ export async function fetchHistoricalPrices(
   toDate: Date | string = new Date(),
 ): Promise<HistoricalPricePoint[]> {
   const symbol = normalizeSymbol(rawSymbol);
-  const yf = getYahooClient();
+  const p1 = Math.floor(new Date(fromDate).getTime() / 1000);
+  const p2 = Math.floor(new Date(toDate).getTime() / 1000);
 
+  // 1. Primary: crumb-free direct v8/chart endpoint
+  const { result } = await fetchYahooChartRaw(
+    symbol,
+    `period1=${p1}&period2=${p2}&interval=1d&events=div,split`,
+  );
+
+  if (result?.timestamp?.length) {
+    const closes = result.indicators?.quote?.[0]?.close ?? [];
+    const adjCloses = result.indicators?.adjclose?.[0]?.adjclose ?? [];
+    const points: HistoricalPricePoint[] = [];
+    const seen = new Set<string>();
+
+    for (let i = 0; i < result.timestamp.length; i++) {
+      const ts = result.timestamp[i];
+      const close = closes[i];
+      if (!ts || typeof close !== "number" || !Number.isFinite(close) || close <= 0) {
+        continue;
+      }
+      const isoDate = new Date(ts * 1000).toISOString().slice(0, 10);
+      if (seen.has(isoDate)) continue;
+      seen.add(isoDate);
+
+      const rawAdj = adjCloses[i];
+      const adjClose =
+        typeof rawAdj === "number" && Number.isFinite(rawAdj) && rawAdj > 0
+          ? rawAdj
+          : close;
+
+      points.push({ date: isoDate, close, adjClose });
+    }
+
+    if (points.length > 0) {
+      return points.sort((a, b) => a.date.localeCompare(b.date));
+    }
+  }
+
+  // 2. Fallback: yahoo-finance2 chart
+  const yf = getYahooClient();
   const chart = await yf.chart(symbol, {
     period1: fromDate,
     period2: toDate,
