@@ -21,8 +21,8 @@
 | 1.5 | טבלאות והרשאות (RLS) ב-SQL | דור | ✅ | `supabase/migrations/20261209000000_initial_schema.sql` + `seed.sql` |
 | 1.6 | `lib/prices.ts`: Yahoo עם גיבוי מגיליון | דור | ✅ | Yahoo v4 + גיבוי CSV מגיליון + 9 בדיקות |
 | 1.7 | עיצוב וסקיצות מסכים | דור | ✅ | `docs/DESIGN.md`. נקודת אישור 2 |
-| 1.8 | פרויקט Vercel ובדיקה שהמחירים מ-Yahoo עובדים משם | דור | ⬜ | להריץ `/api/prices/check` אחרי deploy |
-| 1.9 | הגדרת Google login | דור | 👀 | קוד מוכן (`/login`, `/pending`, `/auth/callback`, `proxy.ts`), נשאר להפעיל ב-Supabase + `.env.local` |
+| 1.8 | פרויקט Vercel ובדיקה שהמחירים מ-Yahoo עובדים משם | דור | ✅ | `mesudarim-smoky.vercel.app`, `/api/prices/check` מאומת |
+| 1.9 | הגדרת Google login | דור | ✅ | Google OAuth + Supabase + אדמין מאומת |
 | 1.10 | מסך "התיק שלי" עם ניתוח בסיסי | דור | ✅ | `/portfolio` + ניתוח חי (`src/lib/analytics.ts`) |
 | 1.11 | דף חוקים ואדמין בסיסי | דור | ✅ | `/rules` (לפי `RULES.md`) + `/admin` |
 | 1.12 | כתיבת טקסט דף החוקים | דור | ✅ | `docs/RULES.md` |
