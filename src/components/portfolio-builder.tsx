@@ -37,7 +37,7 @@ import {
   translateSector,
   type ExpectedPortfolioAnalytics,
 } from "@/lib/analytics";
-import { formatCountdown, formatDateTimeIL } from "@/lib/format";
+import { formatCountdown, formatDateTimeIL, formatPrice } from "@/lib/format";
 import type { InstrumentSearchResult } from "@/lib/prices";
 import type { AssetType, PortfolioStatus } from "@/lib/supabase/types";
 import { savePortfolioAction, type SaveHoldingInput } from "@/app/portfolio/actions";
@@ -102,6 +102,11 @@ export function PortfolioBuilder({
   // Live analytics state
   const [analytics, setAnalytics] = useState<ExpectedPortfolioAnalytics | null>(null);
   const [loadingAnalytics, setLoadingAnalytics] = useState(false);
+
+  // Live quotes for selected holdings
+  const [quotesBySymbol, setQuotesBySymbol] = useState<
+    Record<string, { price: number; dailyChange: number | null; currency: string }>
+  >({});
 
   const [isPending, startTransition] = useTransition();
 
@@ -290,6 +295,58 @@ export function PortfolioBuilder({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [analyticsSignature]);
 
+  // Fetch live quotes for any holding not yet in quotesBySymbol
+  const symbolsKey = useMemo(
+    () =>
+      holdings
+        .map((h) => h.symbol.toUpperCase())
+        .sort()
+        .join(","),
+    [holdings],
+  );
+
+  useEffect(() => {
+    const missing = holdings
+      .map((h) => h.symbol.toUpperCase())
+      .filter((s) => !quotesBySymbol[s]);
+    if (missing.length === 0) return;
+
+    const controller = new AbortController();
+    fetch(`/api/prices/check?symbols=${encodeURIComponent(missing.join(","))}`, {
+      signal: controller.signal,
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          data: {
+            quotes?: {
+              symbol: string;
+              quote: { price: number; dailyChange: number | null; currency: string } | null;
+            }[];
+          } | null,
+        ) => {
+          if (!data?.quotes?.length) return;
+          setQuotesBySymbol((prev) => {
+            const next = { ...prev };
+            for (const entry of data.quotes!) {
+              if (entry.quote) {
+                next[entry.symbol.toUpperCase()] = {
+                  price: entry.quote.price,
+                  dailyChange: entry.quote.dailyChange,
+                  currency: entry.quote.currency,
+                };
+              }
+            }
+            return next;
+          });
+        },
+      )
+      .catch(() => {});
+
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [symbolsKey]);
+
   function markDraftIfSubmitted() {
     setDirty(true);
     if (status === "submitted") {
@@ -324,6 +381,17 @@ export function PortfolioBuilder({
       country: item.country,
       weight: suggestedWeight,
     };
+
+    if (typeof item.price === "number" && item.price > 0) {
+      setQuotesBySymbol((prev) => ({
+        ...prev,
+        [symbol]: {
+          price: item.price!,
+          dailyChange: item.dailyChange ?? null,
+          currency: item.currency || "USD",
+        },
+      }));
+    }
 
     setHoldings((prev) => [...prev, newHolding]);
     markDraftIfSubmitted();
@@ -574,7 +642,7 @@ export function PortfolioBuilder({
                       type="button"
                       disabled={alreadyAdded}
                       onClick={() => handleAddInstrument(item)}
-                      className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-start transition-colors hover:bg-muted disabled:opacity-50"
+                      className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-start transition-colors hover:bg-muted disabled:opacity-50"
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
@@ -586,15 +654,27 @@ export function PortfolioBuilder({
                             {item.currency === "ILA" ? "אג' (₪)" : item.currency}
                           </Badge>
                         </div>
-                        <div className="truncate text-xs text-muted-foreground">
+                        <div dir="auto" className="truncate text-xs text-muted-foreground text-start">
                           {item.name}
                         </div>
                       </div>
-                      {alreadyAdded ? (
-                        <Check className="size-4 shrink-0 text-gain" />
-                      ) : (
-                        <Plus className="size-4 shrink-0 text-primary" />
-                      )}
+                      <div className="flex shrink-0 items-center gap-2.5">
+                        {typeof item.price === "number" && item.price > 0 && (
+                          <div className="text-end">
+                            <div className="ltr-num text-xs font-semibold text-foreground">
+                              {formatPrice(item.price, item.currency)}
+                            </div>
+                            {item.dailyChange !== null && item.dailyChange !== undefined && (
+                              <ReturnBadge value={item.dailyChange} size="sm" showArrow={true} />
+                            )}
+                          </div>
+                        )}
+                        {alreadyAdded ? (
+                          <Check className="size-4 shrink-0 text-gain" />
+                        ) : (
+                          <Plus className="size-4 shrink-0 text-primary" />
+                        )}
+                      </div>
                     </button>
                   );
                 })
@@ -615,15 +695,29 @@ export function PortfolioBuilder({
               </p>
             </div>
           ) : (
-            holdings.map((h) => (
+            holdings.map((h) => {
+              const liveQuote = quotesBySymbol[h.symbol.toUpperCase()];
+              return (
               <div key={h.symbol} className="space-y-3 p-4">
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span className="ltr-num text-sm font-semibold">{h.symbol}</span>
-                      <span className="truncate text-xs text-muted-foreground">{h.name}</span>
+                      <span dir="auto" className="truncate text-xs text-muted-foreground max-w-[170px] sm:max-w-[260px]">
+                        {h.name}
+                      </span>
+                      {liveQuote && (
+                        <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 text-xs">
+                          <span className="ltr-num font-semibold text-foreground">
+                            {formatPrice(liveQuote.price, liveQuote.currency || h.currency)}
+                          </span>
+                          {liveQuote.dailyChange !== null && (
+                            <ReturnBadge value={liveQuote.dailyChange} size="sm" showArrow={true} />
+                          )}
+                        </span>
+                      )}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                    <div className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
                       <span>{translateSector(h.sector)}</span>
                       <span>·</span>
                       <span>{translateCountry(h.country, h.symbol)}</span>
@@ -644,7 +738,7 @@ export function PortfolioBuilder({
                       </div>
                     ) : (
                       <>
-                        <div className="relative w-18">
+                        <div className="relative w-20" dir="ltr">
                           <Input
                             type="number"
                             min={0}
@@ -656,9 +750,9 @@ export function PortfolioBuilder({
                               handleWeightChange(h.symbol, Number.isNaN(parsed) ? 0 : parsed);
                             }}
                             aria-label={`משקל עבור ${h.symbol}`}
-                            className="ltr-num h-8 pe-5 text-center text-sm font-semibold"
+                            className="ltr-num h-8 pr-6 pl-2 text-center text-sm font-semibold"
                           />
-                          <span className="pointer-events-none absolute end-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+                          <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
                             %
                           </span>
                         </div>
@@ -694,7 +788,8 @@ export function PortfolioBuilder({
                   </div>
                 )}
               </div>
-            ))
+              );
+            })
           )}
         </CardContent>
       </Card>
@@ -877,11 +972,11 @@ export function PortfolioBuilder({
                   </ResponsiveContainer>
                 </div>
 
-                <div className="space-y-2">
+                <div className="max-w-md space-y-2">
                   <div className="text-xs font-medium text-muted-foreground">חלוקת סקטורים</div>
-                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
                     {displaySectors.map((s, idx) => (
-                      <div key={s.label} className="flex items-center justify-between gap-2 text-xs">
+                      <div key={s.label} className="flex items-center justify-between gap-3 text-xs">
                         <div className="flex min-w-0 items-center gap-2">
                           <span
                             className="size-2.5 shrink-0 rounded-full"
