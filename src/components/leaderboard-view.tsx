@@ -6,10 +6,12 @@ import {
   ArrowLeft,
   ChevronDown,
   ChevronUp,
+  Copy,
   LineChart as LineChartIcon,
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
+import { toast } from "sonner";
 import {
   CartesianGrid,
   Line,
@@ -20,9 +22,11 @@ import {
   YAxis,
 } from "recharts";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ReturnBadge } from "@/components/return-badge";
 import { formatDateTimeIL, formatPercent } from "@/lib/format";
+import { generateWhatsappSummary } from "@/lib/whatsapp";
 import type {
   LeaderboardEntry,
   LeaderboardHighlights,
@@ -94,6 +98,22 @@ export function LeaderboardView({
     );
   }
 
+  async function handleCopyWhatsapp() {
+    const text = generateWhatsappSummary({
+      year,
+      asOfDate: lastUpdatedAt ?? new Date(),
+      entries,
+      highlights,
+      siteUrl: typeof window !== "undefined" ? window.location.origin : undefined,
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success("סיכום שבועי לוואטסאפ הועתק ללוח!");
+    } catch {
+      toast.error("לא הצלחנו להעתיק ללוח");
+    }
+  }
+
   return (
     <div className="space-y-5">
       {/* Top Header & Mode Switcher (DESIGN §5.1) */}
@@ -107,11 +127,23 @@ export function LeaderboardView({
           )}
         </div>
 
-        <div
-          role="tablist"
-          aria-label="מצב תצוגת תשואה"
-          className="inline-flex rounded-lg border bg-muted/60 p-0.5 text-xs font-medium"
-        >
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleCopyWhatsapp}
+            className="gap-1.5 text-xs"
+          >
+            <Copy className="size-3.5" />
+            <span>סיכום לוואטסאפ</span>
+          </Button>
+
+          <div
+            role="tablist"
+            aria-label="מצב תצוגת תשואה"
+            className="inline-flex rounded-lg border bg-muted/60 p-0.5 text-xs font-medium"
+          >
           {(
             [
               { id: "total", label: "כולל" },
@@ -136,6 +168,7 @@ export function LeaderboardView({
               {tab.label}
             </button>
           ))}
+          </div>
         </div>
       </div>
 

@@ -1,4 +1,5 @@
 import "server-only";
+import { annualizedVolatility } from "@/lib/analytics";
 import { getActiveSeason } from "@/lib/auth";
 import {
   computeLeaderboard,
@@ -243,6 +244,28 @@ export async function loadCompetitionData(
     }
   }
 
+  // Compute realized volatility from daily_snapshots for PRD §4.14 tie-breaker
+  const snapsByParticipant = new Map<string, number[]>();
+  for (const s of snapshotRows ?? []) {
+    const arr = snapsByParticipant.get(s.participant_id) ?? [];
+    arr.push(Number(s.total_return));
+    snapsByParticipant.set(s.participant_id, arr);
+  }
+  const realizedVolByParticipant = new Map<string, number | null>();
+  for (const [pid, totSeries] of snapsByParticipant.entries()) {
+    if (totSeries.length < 3) {
+      realizedVolByParticipant.set(pid, null);
+      continue;
+    }
+    const dailyR: number[] = [];
+    for (let i = 1; i < totSeries.length; i++) {
+      const prevW = 1 + totSeries[i - 1];
+      const currW = 1 + totSeries[i];
+      if (prevW > 0) dailyR.push(currW / prevW - 1);
+    }
+    realizedVolByParticipant.set(pid, annualizedVolatility(dailyR));
+  }
+
   const participants: CompetitionParticipantInput[] = (partRows ?? []).map((p) => {
     const h1Po = (poRows ?? []).find((po) => po.participant_id === p.id && po.half === 1);
     const h2Po = (poRows ?? []).find((po) => po.participant_id === p.id && po.half === 2);
@@ -255,6 +278,7 @@ export async function loadCompetitionData(
       h1Holdings: h1Po ? holdingsByPo.get(h1Po.id) ?? [] : [],
       h2Holdings: h2Po ? holdingsByPo.get(h2Po.id) ?? [] : null,
       previousRank: prevRankByParticipant.get(p.id) ?? null,
+      realizedVolatility: realizedVolByParticipant.get(p.id) ?? null,
     };
   });
 

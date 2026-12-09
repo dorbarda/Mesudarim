@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import Link from "next/link";
 import {
   AlertCircle,
   BarChart3,
   Check,
   CheckCircle2,
   Clock,
+  Copy,
   FileEdit,
   Loader2,
   Lock,
@@ -25,6 +27,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { MetricInfoDialog } from "@/components/metric-info-dialog";
+import { ReturnBadge } from "@/components/return-badge";
 import { validatePortfolio, type Rules } from "@/lib/rules";
 import {
   effectiveStockCount,
@@ -38,13 +41,18 @@ import { formatCountdown, formatDateTimeIL } from "@/lib/format";
 import type { InstrumentSearchResult } from "@/lib/prices";
 import type { AssetType, PortfolioStatus } from "@/lib/supabase/types";
 import { savePortfolioAction, type SaveHoldingInput } from "@/app/portfolio/actions";
+import { cn } from "@/lib/utils";
 
 export interface EditableHolding extends SaveHoldingInput {
   id?: string;
+  stockReturn?: number | null;
 }
 
 interface PortfolioBuilderProps {
   half: 1 | 2;
+  showHalfSwitcher?: boolean;
+  h2Open?: boolean;
+  h1HoldingsForCopy?: EditableHolding[];
   rules: Rules;
   lockAtIso: string;
   initialStatus: PortfolioStatus;
@@ -69,6 +77,9 @@ const DEMO_STORAGE_KEY = "mesudarim_demo_portfolio_h1";
 
 export function PortfolioBuilder({
   half,
+  showHalfSwitcher = false,
+  h2Open = false,
+  h1HoldingsForCopy = [],
   rules,
   lockAtIso,
   initialStatus,
@@ -460,19 +471,70 @@ export function PortfolioBuilder({
           </p>
         </div>
 
-        {!locked && holdings.length >= 2 && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={handleEqualSplit}
-            className="gap-1.5"
-          >
-            <Scale className="size-3.5" />
-            <span>חלוקה שווה</span>
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {showHalfSwitcher && (
+            <div className="inline-flex rounded-lg border bg-muted/60 p-0.5 text-xs font-medium">
+              {([1, 2] as const).map((hNum) => {
+                const participantQuery = editingParticipant
+                  ? `&participant=${encodeURIComponent(editingParticipant.id)}`
+                  : "";
+                return (
+                  <Link
+                    key={hNum}
+                    href={`/portfolio?half=${hNum}${participantQuery}`}
+                    className={cn(
+                      "rounded-md px-2.5 py-1 transition-colors",
+                      half === hNum
+                        ? "bg-card text-primary shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    H{hNum}
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+
+          {!locked && half === 2 && h1HoldingsForCopy.length > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setHoldings(h1HoldingsForCopy);
+                markDraftIfSubmitted();
+                toast.success("המניות מ-H1 הועתקו לטיוטת H2");
+              }}
+              className="gap-1.5"
+            >
+              <Copy className="size-3.5" />
+              <span>העתק מ-H1</span>
+            </Button>
+          )}
+
+          {!locked && holdings.length >= 2 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleEqualSplit}
+              className="gap-1.5"
+            >
+              <Scale className="size-3.5" />
+              <span>חלוקה שווה</span>
+            </Button>
+          )}
+        </div>
       </div>
+
+      {half === 2 && !locked && (
+        <div className="rounded-lg border bg-accent/50 px-3.5 py-2.5 text-xs text-accent-foreground">
+          {h2Open
+            ? "חלון השינויים לחצי השני פתוח. מי שלא מגיש שינוי ממשיך אוטומטית עם המניות והמשקלים מ-H1."
+            : "תצוגת טיוטה לחצי השני (H2). ניתן להכין שינויים, ומי שלא משנה ממשיך עם תיק H1."}
+        </div>
+      )}
 
       {/* Stock search box */}
       {!locked && (
@@ -572,9 +634,14 @@ export function PortfolioBuilder({
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-2">
                     {locked ? (
-                      <span className="ltr-num text-sm font-semibold">{h.weight}%</span>
+                      <div className="flex items-center gap-3">
+                        <span className="ltr-num text-xs text-muted-foreground">{h.weight}%</span>
+                        {h.stockReturn !== undefined && (
+                          <ReturnBadge value={h.stockReturn} size="sm" showArrow={false} />
+                        )}
+                      </div>
                     ) : (
                       <>
                         <div className="relative w-18">
