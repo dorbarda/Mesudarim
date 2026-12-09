@@ -26,7 +26,7 @@ export async function GET(request: NextRequest) {
           .eq("id", user.id)
           .maybeSingle();
 
-        if (!profile?.is_approved && !profile?.is_admin) {
+        if (profile && profile.is_approved === false && !profile.is_admin) {
           return NextResponse.redirect(`${origin}/pending`);
         }
       }

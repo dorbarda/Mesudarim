@@ -74,7 +74,7 @@ export async function getAuthContext(): Promise<AuthContext> {
           "משתתף",
         avatar_url: (user.user_metadata?.avatar_url as string | undefined) ?? null,
         is_admin: false,
-        is_approved: false,
+        is_approved: true,
         created_at: user.created_at,
       },
     };

@@ -372,90 +372,89 @@ export function AdminPanel({
           <h1 className="text-2xl font-semibold tracking-tight">ניהול תחרות {season.year}</h1>
         </div>
         <p className="text-sm text-muted-foreground">
-          אישור משתתפים, סטטוס הגשות, עריכת תיק בשם משתתף, תאריכים ותיקון מחירים
+          משתתפים, סטטוס הגשות, סוכן AI, עריכת תיק בשם משתתף, תאריכים ותיקון מחירים
         </p>
       </div>
 
-      {/* 1. Pending user approvals */}
+      {/* 1. Registered users (Google sign-ins are auto-approved) */}
       <Card className="border shadow-xs">
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
             <CardTitle className="flex items-center gap-2 text-base">
               <UserCheck className="size-4 text-primary" />
-              <span>משתמשים שמחכים לאישור</span>
+              <span>משתמשים רשומים</span>
             </CardTitle>
-            <Badge variant={pendingProfiles.length > 0 ? "default" : "secondary"}>
-              {pendingProfiles.length}
-            </Badge>
+            <Badge variant="secondary">{approvedProfiles.length}</Badge>
           </div>
           <CardDescription>
-            משתמשים שנכנסו עם Google ועדיין לא רואים את התחרות
+            כל מי שנרשם עם Google מאושר אוטומטית ונוסף כמשתתף בעונה. ניתן להשהות גישה ידנית בעת הצורך.
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-2">
-          {pendingProfiles.length === 0 ? (
+        <CardContent className="space-y-3">
+          {approvedProfiles.length === 0 ? (
             <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
-              אין משתמשים שמחכים לאישור כרגע.
+              אין משתמשים רשומים עדיין.
             </p>
           ) : (
-            pendingProfiles.map((user) => (
-              <div
-                key={user.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"
-              >
-                <div className="min-w-0">
-                  <div className="text-sm font-medium">{user.display_name}</div>
-                  {user.email && (
-                    <div className="ltr-num text-start text-xs text-muted-foreground">
-                      {user.email}
-                    </div>
+            <div className="flex flex-wrap gap-2">
+              {approvedProfiles.map((user) => (
+                <div
+                  key={user.id}
+                  className="inline-flex items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-1 text-xs"
+                >
+                  <span>{user.display_name}</span>
+                  {user.is_admin ? (
+                    <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                      אדמין
+                    </Badge>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => handleApproval(user.id, false)}
+                      className="text-muted-foreground hover:text-destructive"
+                      title="השהה גישה"
+                      aria-label={`השהה גישה עבור ${user.display_name}`}
+                    >
+                      <UserX className="size-3" />
+                    </button>
                   )}
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  className="gap-1.5"
-                  disabled={isPending}
-                  onClick={() => handleApproval(user.id, true)}
-                >
-                  <Check className="size-3.5" />
-                  <span>אשר משתתף</span>
-                </Button>
-              </div>
-            ))
+              ))}
+            </div>
           )}
 
-          {approvedProfiles.length > 0 && (
-            <div className="pt-2">
-              <div className="mb-2 text-xs font-medium text-muted-foreground">
-                מאושרים ({approvedProfiles.length})
+          {pendingProfiles.length > 0 && (
+            <div className="space-y-2 border-t pt-3">
+              <div className="text-xs font-medium text-muted-foreground">
+                גישה מושהית ({pendingProfiles.length})
               </div>
-              <div className="flex flex-wrap gap-2">
-                {approvedProfiles.map((user) => (
-                  <div
-                    key={user.id}
-                    className="inline-flex items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-1 text-xs"
-                  >
-                    <span>{user.display_name}</span>
-                    {user.is_admin ? (
-                      <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
-                        אדמין
-                      </Badge>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={isPending}
-                        onClick={() => handleApproval(user.id, false)}
-                        className="text-muted-foreground hover:text-destructive"
-                        title="בטל אישור"
-                        aria-label={`בטל אישור עבור ${user.display_name}`}
-                      >
-                        <UserX className="size-3" />
-                      </button>
+              {pendingProfiles.map((user) => (
+                <div
+                  key={user.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium">{user.display_name}</div>
+                    {user.email && (
+                      <div className="ltr-num text-start text-xs text-muted-foreground">
+                        {user.email}
+                      </div>
                     )}
                   </div>
-                ))}
-              </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="gap-1.5"
+                    disabled={isPending}
+                    onClick={() => handleApproval(user.id, true)}
+                  >
+                    <Check className="size-3.5" />
+                    <span>החזר גישה</span>
+                  </Button>
+                </div>
+              ))}
             </div>
           )}
         </CardContent>

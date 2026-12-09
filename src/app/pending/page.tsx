@@ -32,11 +32,11 @@ async function PendingContent() {
         </div>
 
         <div className="space-y-1.5">
-          <h1 className="text-xl font-semibold">מחכה לאישור</h1>
+          <h1 className="text-xl font-semibold">הגישה לחשבון הושהתה</h1>
           <p className="text-sm leading-relaxed text-muted-foreground">
-            היי {profile?.display_name ?? "חבר"}, ההתחברות עברה בהצלחה.
+            היי {profile?.display_name ?? "חבר"}, הגישה של החשבון שלך לתחרות כרגע אינה פעילה.
             <br />
-            דור צריך לאשר את החשבון שלך לפני שאפשר לראות את הנתונים ולבחור תיק.
+            אם מדובר בטעות, פנה לדור כדי להפעיל מחדש את החשבון.
           </p>
         </div>
 
