@@ -2,11 +2,9 @@
 
 # Mesudarim – investment competition site
 
-Two people work on this repo, each with their own Claude Code:
-- **Dor** – product owner and capital-markets expert. Owns rules, formulas, number/price validation and design approval.
-- **Tamir** – developer. Owns all technical tasks (DB, code, integrations, deploy, tests).
+**Dor** owns the project (product, capital-markets rules/validation, and development with AI assistance).
 
-Follow these rules so both stay in sync.
+Follow these rules to keep docs and code in sync.
 
 ## Read first
 - `docs/PRD.md` – what we build and the rules (source of truth).
