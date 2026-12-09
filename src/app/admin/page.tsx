@@ -6,13 +6,14 @@ import type { PortfolioStatus, ProfileRow } from "@/lib/supabase/types";
 import { AuthenticatedShell } from "@/components/authenticated-shell";
 import {
   AdminPanel,
+  type AdminMarketUniverseItem,
   type AdminParticipantSummary,
 } from "@/components/admin-panel";
 import { Card, CardContent } from "@/components/ui/card";
 
 export const metadata: Metadata = {
   title: "אדמין · מסודרים 2027",
-  description: "ניהול משתתפים, תאריכים ומחירים לתחרות מסודרים 2027",
+  description: "ניהול משתתפים, תאריכים, מחירים ורשימת מצב השוק לתחרות מסודרים 2027",
 };
 
 const DEMO_PROFILES: ProfileRow[] = [
@@ -45,6 +46,13 @@ const DEMO_PARTICIPANTS: AdminParticipantSummary[] = [
   { id: "p-ta125", name: "TA-125", kind: "benchmark", h1Status: "submitted", holdingCount: 1 },
 ];
 
+const DEMO_UNIVERSE: AdminMarketUniverseItem[] = [
+  { symbol: "^GSPC", group_name: "indices", hebrew_name: "S&P 500", display_order: 1 },
+  { symbol: "^TA125.TA", group_name: "indices", hebrew_name: 'ת"א 125', display_order: 5 },
+  { symbol: "XLK", group_name: "sectors", hebrew_name: "טכנולוגיה", display_order: 1 },
+  { symbol: "SPY", group_name: "factors", hebrew_name: "שוק (SPY)", display_order: 1 },
+];
+
 async function AdminLoader() {
   const { configured } = await requireAdmin();
   const season = await getActiveSeason();
@@ -55,6 +63,7 @@ async function AdminLoader() {
         season={season}
         initialProfiles={DEMO_PROFILES}
         initialParticipants={DEMO_PARTICIPANTS}
+        initialMarketUniverse={DEMO_UNIVERSE}
         configured={false}
       />
     );
@@ -63,27 +72,35 @@ async function AdminLoader() {
   const supabase = await createServerSupabaseClient();
   let profiles: ProfileRow[] = [];
   let participants: AdminParticipantSummary[] = [];
+  let marketUniverse: AdminMarketUniverseItem[] = [];
 
   if (supabase) {
-    const [{ data: profileRows }, { data: partRows }, { data: portfolioRows }] =
-      await Promise.all([
-        supabase
-          .from("profiles")
-          .select("id, email, display_name, avatar_url, is_admin, is_approved, created_at")
-          .order("created_at", { ascending: false }),
-        supabase
-          .from("participants")
-          .select("id, name, kind")
-          .eq("season_id", season.id)
-          .order("kind", { ascending: true })
-          .order("name", { ascending: true }),
-        supabase
-          .from("portfolios")
-          .select("id, participant_id, status")
-          .eq("half", 1),
-      ]);
+    const [
+      { data: profileRows },
+      { data: partRows },
+      { data: portfolioRows },
+      { data: universeRows },
+    ] = await Promise.all([
+      supabase
+        .from("profiles")
+        .select("id, email, display_name, avatar_url, is_admin, is_approved, created_at")
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("participants")
+        .select("id, name, kind")
+        .eq("season_id", season.id)
+        .order("kind", { ascending: true })
+        .order("name", { ascending: true }),
+      supabase.from("portfolios").select("id, participant_id, status").eq("half", 1),
+      supabase
+        .from("market_universe")
+        .select("symbol, group_name, hebrew_name, display_order")
+        .order("group_name", { ascending: true })
+        .order("display_order", { ascending: true }),
+    ]);
 
     profiles = (profileRows ?? []) as ProfileRow[];
+    marketUniverse = (universeRows ?? []) as AdminMarketUniverseItem[];
 
     const poByParticipant = new Map<string, { id: string; status: PortfolioStatus }>();
     for (const po of portfolioRows ?? []) {
@@ -110,6 +127,7 @@ async function AdminLoader() {
       season={season}
       initialProfiles={profiles}
       initialParticipants={participants}
+      initialMarketUniverse={marketUniverse}
       configured={true}
     />
   );

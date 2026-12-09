@@ -101,6 +101,7 @@ export async function updateSeasonDatesAction(input: {
   seasonId: string;
   h1LockAt: string;
   h1EntryDate: string;
+  h2OpenAt?: string;
   h2LockAt: string;
   h2EntryDate: string;
 }): Promise<ActionResult> {
@@ -117,6 +118,7 @@ export async function updateSeasonDatesAction(input: {
     .update({
       h1_lock_at: input.h1LockAt,
       h1_entry_date: input.h1EntryDate,
+      ...(input.h2OpenAt ? { h2_open_at: input.h2OpenAt } : {}),
       h2_lock_at: input.h2LockAt,
       h2_entry_date: input.h2EntryDate,
     })
@@ -280,6 +282,80 @@ export async function recordDelistingAction(input: {
 
   revalidatePath("/");
   revalidatePath("/stocks");
+  revalidatePath("/admin");
+  return { ok: true };
+}
+
+export async function upsertMarketUniverseItemAction(input: {
+  symbol: string;
+  groupName: "indices" | "sectors" | "factors";
+  hebrewName: string;
+  displayOrder: number;
+}): Promise<ActionResult> {
+  const { configured } = await requireAdmin();
+  const symbol = normalizeSymbol(input.symbol);
+  const hebrewName = input.hebrewName.trim();
+  if (!symbol || !hebrewName) {
+    return { ok: false, error: "יש להזין סימול ושם בעברית" };
+  }
+
+  if (!configured || !isSupabaseConfigured()) {
+    return { ok: true };
+  }
+
+  const supabase = createServiceRoleClient() ?? (await createServerSupabaseClient());
+  if (!supabase) return { ok: false, error: "שגיאת חיבור למסד הנתונים" };
+
+  await supabase.from("instruments").upsert(
+    {
+      symbol,
+      name: hebrewName,
+      currency: symbol.endsWith(".TA") ? "ILS" : "USD",
+      asset_type: symbol.startsWith("^") ? "index" : symbol.endsWith("-USD") ? "crypto" : "etf",
+    },
+    { onConflict: "symbol", ignoreDuplicates: true },
+  );
+
+  const { error } = await supabase.from("market_universe").upsert(
+    {
+      symbol,
+      group_name: input.groupName,
+      hebrew_name: hebrewName,
+      display_order: input.displayOrder,
+    },
+    { onConflict: "symbol" },
+  );
+
+  if (error) {
+    return { ok: false, error: "שמירת הסימול ברשימת מצב השוק נכשלה" };
+  }
+
+  revalidatePath("/market");
+  revalidatePath("/admin");
+  return { ok: true };
+}
+
+export async function deleteMarketUniverseItemAction(
+  symbol: string,
+): Promise<ActionResult> {
+  const { configured } = await requireAdmin();
+  if (!configured || !isSupabaseConfigured()) {
+    return { ok: true };
+  }
+
+  const supabase = createServiceRoleClient() ?? (await createServerSupabaseClient());
+  if (!supabase) return { ok: false, error: "שגיאת חיבור למסד הנתונים" };
+
+  const { error } = await supabase
+    .from("market_universe")
+    .delete()
+    .eq("symbol", symbol);
+
+  if (error) {
+    return { ok: false, error: "מחיקת הסימול נכשלה" };
+  }
+
+  revalidatePath("/market");
   revalidatePath("/admin");
   return { ok: true };
 }

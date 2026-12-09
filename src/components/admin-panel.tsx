@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import {
+  Activity,
   Calendar,
   Check,
   CheckCircle2,
@@ -15,6 +16,7 @@ import {
   RefreshCw,
   Shield,
   Snowflake,
+  Trash2,
   UserCheck,
   UserX,
   Users,
@@ -28,12 +30,14 @@ import { formatPrice } from "@/lib/format";
 import type { PortfolioStatus, ProfileRow, SeasonRow } from "@/lib/supabase/types";
 import {
   addParticipantAction,
+  deleteMarketUniverseItemAction,
   lockHalfAction,
   overridePriceAction,
   recordDelistingAction,
   runNightlySyncAction,
   setUserApprovalAction,
   updateSeasonDatesAction,
+  upsertMarketUniverseItemAction,
 } from "@/app/admin/actions";
 
 export interface AdminParticipantSummary {
@@ -44,10 +48,18 @@ export interface AdminParticipantSummary {
   holdingCount: number;
 }
 
+export interface AdminMarketUniverseItem {
+  symbol: string;
+  group_name: "indices" | "sectors" | "factors";
+  hebrew_name: string;
+  display_order: number;
+}
+
 interface AdminPanelProps {
   season: SeasonRow;
   initialProfiles: ProfileRow[];
   initialParticipants: AdminParticipantSummary[];
+  initialMarketUniverse: AdminMarketUniverseItem[];
   configured: boolean;
 }
 
@@ -62,10 +74,12 @@ export function AdminPanel({
   season,
   initialProfiles,
   initialParticipants,
+  initialMarketUniverse,
 }: AdminPanelProps) {
   const [profiles, setProfiles] = useState<ProfileRow[]>(initialProfiles);
   const [participants, setParticipants] =
     useState<AdminParticipantSummary[]>(initialParticipants);
+  const [universe, setUniverse] = useState<AdminMarketUniverseItem[]>(initialMarketUniverse);
   const [isPending, startTransition] = useTransition();
 
   // Add participant form
@@ -74,8 +88,14 @@ export function AdminPanel({
   // Season dates state
   const [h1LockAt, setH1LockAt] = useState(toLocalDateTimeInput(season.h1_lock_at));
   const [h1EntryDate, setH1EntryDate] = useState(season.h1_entry_date);
+  const [h2OpenAt, setH2OpenAt] = useState(toLocalDateTimeInput(season.h2_open_at));
   const [h2LockAt, setH2LockAt] = useState(toLocalDateTimeInput(season.h2_lock_at));
   const [h2EntryDate, setH2EntryDate] = useState(season.h2_entry_date);
+
+  // Market universe add form
+  const [newUniSymbol, setNewUniSymbol] = useState("");
+  const [newUniName, setNewUniName] = useState("");
+  const [newUniGroup, setNewUniGroup] = useState<"indices" | "sectors" | "factors">("indices");
 
   // Manual price override state
   const [priceSymbol, setPriceSymbol] = useState("");
@@ -144,6 +164,7 @@ export function AdminPanel({
         seasonId: season.id,
         h1LockAt: new Date(h1LockAt).toISOString(),
         h1EntryDate,
+        h2OpenAt: h2OpenAt ? new Date(h2OpenAt).toISOString() : undefined,
         h2LockAt: new Date(h2LockAt).toISOString(),
         h2EntryDate,
       });
@@ -419,6 +440,19 @@ export function AdminPanel({
             </div>
 
             <div className="space-y-1.5">
+              <label htmlFor="h2-open" className="text-xs font-medium text-muted-foreground">
+                פתיחת חלון שינויים H2
+              </label>
+              <Input
+                id="h2-open"
+                type="datetime-local"
+                value={h2OpenAt}
+                onChange={(e) => setH2OpenAt(e.target.value)}
+                className="ltr-num"
+              />
+            </div>
+
+            <div className="space-y-1.5">
               <label htmlFor="h2-lock" className="text-xs font-medium text-muted-foreground">
                 נעילת H2 (שעון מקומי)
               </label>
@@ -598,6 +632,26 @@ export function AdminPanel({
             <Lock className="size-4" />
             <span>נעל H1 וקלוט מחירי כניסה</span>
           </Button>
+
+          <Button
+            type="button"
+            variant="outline"
+            disabled={isPending}
+            className="gap-1.5"
+            onClick={() => {
+              startTransition(async () => {
+                const res = await lockHalfAction(2, false);
+                if (!res.ok) {
+                  toast.error(res.error ?? "נעילת H2 נכשלה");
+                } else {
+                  toast.success(res.summary ?? "H2 ננעל ומחירי הכניסה נקלטו");
+                }
+              });
+            }}
+          >
+            <Lock className="size-4" />
+            <span>נעל H2 (כולל העברת H1)</span>
+          </Button>
         </CardContent>
       </Card>
 
@@ -670,6 +724,125 @@ export function AdminPanel({
             <Button type="submit" variant="outline" disabled={isPending} className="gap-1.5">
               <Snowflake className="size-4" />
               <span>שמור הקפאת מניה</span>
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+
+      {/* 7. Market Universe Editor (PRD §6.8) */}
+      <Card className="border shadow-xs">
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Activity className="size-4 text-primary" />
+            <span>עריכת רשימת הסימולים של &quot;מצב שוק&quot;</span>
+          </CardTitle>
+          <CardDescription>
+            מדדים, סקטורים ופאקטורים שמוצגים במסך מצב שוק (סה&quot;כ {universe.length} סימולים)
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-wrap gap-1.5">
+            {universe.map((item) => (
+              <div
+                key={item.symbol}
+                className="inline-flex items-center gap-1.5 rounded-lg border bg-muted/35 px-2.5 py-1 text-xs"
+              >
+                <span className="ltr-num font-semibold">{item.symbol}</span>
+                <span className="text-muted-foreground">{item.hebrew_name}</span>
+                <Badge variant="outline" className="h-4 px-1 text-[9px]">
+                  {item.group_name === "indices"
+                    ? "מדד"
+                    : item.group_name === "sectors"
+                      ? "סקטור"
+                      : "פאקטור"}
+                </Badge>
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => {
+                    startTransition(async () => {
+                      const res = await deleteMarketUniverseItemAction(item.symbol);
+                      if (!res.ok) {
+                        toast.error(res.error ?? "המחיקה נכשלה");
+                      } else {
+                        setUniverse((prev) => prev.filter((u) => u.symbol !== item.symbol));
+                        toast.success(`${item.symbol} הוסר ממצב שוק`);
+                      }
+                    });
+                  }}
+                  aria-label={`הסר ${item.symbol}`}
+                  className="text-muted-foreground hover:text-destructive"
+                >
+                  <Trash2 className="size-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const sym = newUniSymbol.trim().toUpperCase();
+              const name = newUniName.trim();
+              if (!sym || !name) {
+                toast.error("נא להזין סימול ושם בעברית");
+                return;
+              }
+              const nextOrder =
+                universe.filter((u) => u.group_name === newUniGroup).length + 1;
+              startTransition(async () => {
+                const res = await upsertMarketUniverseItemAction({
+                  symbol: sym,
+                  groupName: newUniGroup,
+                  hebrewName: name,
+                  displayOrder: nextOrder,
+                });
+                if (!res.ok) {
+                  toast.error(res.error ?? "ההוספה נכשלה");
+                } else {
+                  setUniverse((prev) => [
+                    ...prev.filter((u) => u.symbol !== sym),
+                    {
+                      symbol: sym,
+                      group_name: newUniGroup,
+                      hebrew_name: name,
+                      display_order: nextOrder,
+                    },
+                  ]);
+                  setNewUniSymbol("");
+                  setNewUniName("");
+                  toast.success(`${sym} נוסף למצב שוק`);
+                }
+              });
+            }}
+            className="grid gap-2.5 sm:grid-cols-4"
+          >
+            <Input
+              value={newUniSymbol}
+              onChange={(e) => setNewUniSymbol(e.target.value)}
+              placeholder="סימול (למשל ^DJI)"
+              className="ltr-num"
+            />
+            <Input
+              value={newUniName}
+              onChange={(e) => setNewUniName(e.target.value)}
+              placeholder="שם בעברית"
+            />
+            <select
+              value={newUniGroup}
+              onChange={(e) =>
+                setNewUniGroup(e.target.value as "indices" | "sectors" | "factors")
+              }
+              aria-label="קבוצה במצב שוק"
+              className="h-8 rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              <option value="indices">מדדים / מאקרו</option>
+              <option value="sectors">סקטורים</option>
+              <option value="factors">פאקטורים</option>
+            </select>
+            <Button type="submit" variant="outline" disabled={isPending} className="gap-1.5">
+              <Plus className="size-4" />
+              <span>הוסף למצב שוק</span>
             </Button>
           </form>
         </CardContent>
