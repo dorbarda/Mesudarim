@@ -38,7 +38,7 @@ const DEFAULT_INDICES = [
   { symbol: "^GSPC", hebrew_name: "S&P 500", display_order: 1 },
   { symbol: "^IXIC", hebrew_name: 'נאסד"ק', display_order: 2 },
   { symbol: "^RUT", hebrew_name: "ראסל 2000", display_order: 3 },
-  { symbol: "^TA35.TA", hebrew_name: 'ת"א 35', display_order: 4 },
+  { symbol: "TA35.TA", hebrew_name: 'ת"א 35', display_order: 4 },
   { symbol: "^TA125.TA", hebrew_name: 'ת"א 125', display_order: 5 },
   { symbol: "^VIX", hebrew_name: "VIX", display_order: 6 },
   { symbol: "USDILS=X", hebrew_name: "דולר-שקל", display_order: 7 },

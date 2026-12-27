@@ -17,6 +17,7 @@ import {
   createServerSupabaseClient,
   isSupabaseConfigured,
 } from "@/lib/supabase/server";
+import { fetchAllPages } from "@/lib/supabase/pagination";
 import type {
   DailyRebalanceRow,
   ParticipantKind,
@@ -191,11 +192,9 @@ export async function loadCompetitionData(
     { data: partRows },
     { data: poRows },
     { data: instRows },
-    { data: priceRows },
     { data: entryRows },
     { data: quoteRows },
     { data: delistRows },
-    { data: snapshotRows },
     { data: rebalanceRows },
   ] = await Promise.all([
     supabase
@@ -208,26 +207,21 @@ export async function loadCompetitionData(
       .from("instruments")
       .select("symbol, name, exchange, currency, sector, country"),
     supabase
-      .from("prices")
-      .select("symbol, price_date, close, adj_close, manual_price, updated_at")
-      .order("price_date", { ascending: true }),
-    supabase
       .from("entry_prices")
       .select("half, symbol, display_close")
       .eq("season_id", season.id),
     supabase.from("quote_cache").select("symbol, price, daily_change, fetched_at"),
     supabase.from("delistings").select("symbol, freeze_date, last_price"),
     supabase
-      .from("daily_snapshots")
-      .select("participant_id, snapshot_date, total_return, rank")
-      .order("snapshot_date", { ascending: true }),
-    supabase
       .from("daily_rebalances")
       .select("id, participant_id, effective_date, holdings, trades_diff, turnover, note, created_at, updated_at")
       .order("effective_date", { ascending: false }),
   ]);
 
-  const poIds = (poRows ?? []).map((p) => p.id);
+  const participantIds = (partRows ?? []).map((p) => p.id);
+  const poIds = (poRows ?? [])
+    .filter((po) => participantIds.includes(po.participant_id))
+    .map((p) => p.id);
   // Note: RLS automatically hides non-owner holdings before lock!
   const { data: holdingRows } =
     poIds.length > 0
@@ -236,6 +230,60 @@ export async function loadCompetitionData(
           .select("portfolio_id, symbol, weight")
           .in("portfolio_id", poIds)
       : { data: [] };
+
+  // Determine exact symbols needed for competition scoring (avoids pulling unrelated market universe rows)
+  const neededSymbols = new Set<string>(["SPY", "QQQ", "^TA125.TA", "USDILS=X"]);
+  for (const h of holdingRows ?? []) neededSymbols.add(h.symbol);
+  for (const r of rebalanceRows ?? []) {
+    const items = Array.isArray(r.holdings)
+      ? (r.holdings as { symbol?: string }[])
+      : [];
+    for (const item of items) {
+      if (item.symbol) neededSymbols.add(item.symbol);
+    }
+  }
+  const symbolList = [...neededSymbols];
+
+  // Fetch prices starting 10 days before H1 entry date (paginated so >1,000 rows never truncate!)
+  const minPriceDateObj = new Date(`${season.h1_entry_date}T00:00:00Z`);
+  minPriceDateObj.setUTCDate(minPriceDateObj.getUTCDate() - 10);
+  const minPriceDate = minPriceDateObj.toISOString().slice(0, 10);
+
+  const [priceRows, snapshotRows] = await Promise.all([
+    fetchAllPages<{
+      symbol: string;
+      price_date: string;
+      close: number;
+      adj_close: number;
+      manual_price: number | null;
+      updated_at: string | null;
+    }>((from, to) =>
+      supabase
+        .from("prices")
+        .select("symbol, price_date, close, adj_close, manual_price, updated_at")
+        .in("symbol", symbolList)
+        .gte("price_date", minPriceDate)
+        .order("price_date", { ascending: true })
+        .order("symbol", { ascending: true })
+        .range(from, to),
+    ),
+    participantIds.length > 0
+      ? fetchAllPages<{
+          participant_id: string;
+          snapshot_date: string;
+          total_return: number;
+          rank: number | null;
+        }>((from, to) =>
+          supabase
+            .from("daily_snapshots")
+            .select("participant_id, snapshot_date, total_return, rank")
+            .in("participant_id", participantIds)
+            .order("snapshot_date", { ascending: true })
+            .order("participant_id", { ascending: true })
+            .range(from, to),
+        )
+      : Promise.resolve([]),
+  ]);
 
   const holdingsByPo = new Map<string, { symbol: string; weight: number }[]>();
   for (const h of holdingRows ?? []) {

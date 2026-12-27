@@ -230,7 +230,13 @@ export function ParticipantDetail({
                   טרם נבחרו מניות לתיק זה.
                 </div>
               ) : (
-                <div className="overflow-x-auto">
+                <>
+                  {isActiveBot && (
+                    <div className="border-b bg-primary/[0.04] px-4 py-2 text-xs text-muted-foreground">
+                      מציג את ההחזקות העדכניות להיום. התשואה הכוללת מחושבת לפי שווי תיק יומי מצטבר (NAV) מכל העסקאות בלשונית &quot;יומן מסחר&quot;.
+                    </div>
+                  )}
+                  <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead className="border-b bg-muted/35 text-xs text-muted-foreground">
                       <tr>
@@ -300,6 +306,7 @@ export function ParticipantDetail({
                     </tfoot>
                   </table>
                 </div>
+                </>
               )}
             </CardContent>
           </Card>

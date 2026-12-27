@@ -55,8 +55,8 @@ export async function authenticateAgentRequest(
     : data.participants;
   if (!participant || participant.kind !== "active_bot") return null;
 
-  // Update last_used_at asynchronously (non-blocking)
-  void supabase
+  // Update last_used_at (must be awaited so PostgREST executes the request)
+  await supabase
     .from("agent_api_keys")
     .update({ last_used_at: new Date().toISOString() })
     .eq("id", data.id);

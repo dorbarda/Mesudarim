@@ -41,6 +41,9 @@ export function formatDateTimeIL(input: Date | string): string {
 }
 
 export function formatPrice(price: number, currency: string): string {
+  if (currency === "GBp" || currency.toUpperCase() === "GBX") {
+    return `${price.toLocaleString("en-US", { maximumFractionDigits: 2 })}p`;
+  }
   const upper = currency.toUpperCase();
   if (upper === "ILA" || upper === "AGOROT") {
     return `${price.toLocaleString("en-US", { maximumFractionDigits: 1 })} אג'`;

@@ -32,11 +32,16 @@ async function ParticipantLoader({
     entry.kind === "benchmark" ||
     profile.is_admin;
 
+  const allRebalances = data.rebalancesByParticipant[entry.id] ?? [];
+  const visibleRebalances = data.h1Locked
+    ? allRebalances.filter((r) => r.effective_date >= data.season.h1_entry_date)
+    : allRebalances;
+
   return (
     <ParticipantDetail
       entry={entry}
       canViewHoldings={canViewHoldings}
-      rebalances={data.rebalancesByParticipant[entry.id] ?? []}
+      rebalances={visibleRebalances}
     />
   );
 }
