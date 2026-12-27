@@ -10,9 +10,11 @@ describe("formatPercent", () => {
 });
 
 describe("formatPrice", () => {
-  it("formats USD with $ and TASE ILA in agorot", () => {
+  it("formats USD with $, TASE ILA in agorot, and LSE GBp/GBX in pence", () => {
     expect(formatPrice(142.5, "USD")).toBe("$142.50");
     expect(formatPrice(4250, "ILA")).toBe("4,250 אג'");
+    expect(formatPrice(98, "GBp")).toBe("98p");
+    expect(formatPrice(98.5, "GBX")).toBe("98.5p");
   });
 });
 

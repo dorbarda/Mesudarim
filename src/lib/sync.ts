@@ -1,5 +1,6 @@
 import "server-only";
 import { createServiceRoleClient } from "@/lib/supabase/server";
+import { fetchAllPages } from "@/lib/supabase/pagination";
 import { fetchHistoricalPrices, fetchQuotes } from "@/lib/prices";
 import {
   computeLeaderboard,
@@ -35,15 +36,34 @@ function daysBefore(isoDate: string, days: number): Date {
   return d;
 }
 
+async function runWithConcurrency<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  let cursor = 0;
+  const runners = Array.from(
+    { length: Math.min(concurrency, items.length) },
+    async () => {
+      while (cursor < items.length) {
+        const idx = cursor++;
+        await worker(items[idx]);
+      }
+    },
+  );
+  await Promise.all(runners);
+}
+
 /**
  * Nightly sync (Task 2.1):
  * 1. Pulls full price history from entry_date onward (same-fetch adjClose per PRD §5)
  *    for all held symbols + benchmarks + FX + market universe, preserving manual_price overrides.
  * 2. Refreshes quote_cache in one batched call.
- * 3. Computes and upserts today's daily_snapshots for leaderboard & performance chart.
+ * 3. Computes and upserts today's daily_snapshots for leaderboard & performance chart (unless skipSnapshot is set).
  */
 export async function syncPricesAndSnapshots(
   seasonId?: string,
+  options?: { skipSnapshot?: boolean },
 ): Promise<SyncSummary> {
   const supabase = createServiceRoleClient();
   if (!supabase) {
@@ -83,7 +103,7 @@ export async function syncPricesAndSnapshots(
   }
   const season = seasonData as SeasonRow;
 
-  // Gather all symbols to sync: holdings + active_bot daily_rebalances + market_universe + core benchmarks/FX
+  // Gather all symbols to sync: holdings + competition-active daily_rebalances + market_universe + core benchmarks/FX
   const [
     { data: holdingSymbols },
     { data: universeSymbols },
@@ -91,13 +111,25 @@ export async function syncPricesAndSnapshots(
   ] = await Promise.all([
     supabase.from("holdings").select("symbol"),
     supabase.from("market_universe").select("symbol"),
-    supabase.from("daily_rebalances").select("holdings"),
+    supabase
+      .from("daily_rebalances")
+      .select("participant_id, effective_date, holdings")
+      .order("effective_date", { ascending: false }),
   ]);
 
   const symbolSet = new Set<string>(["SPY", "QQQ", "^TA125.TA", "USDILS=X", "^IRX"]);
   for (const h of holdingSymbols ?? []) symbolSet.add(h.symbol);
   for (const u of universeSymbols ?? []) symbolSet.add(u.symbol);
+
+  // Include all active_bot rebalances on/after h1_entry_date PLUS the single latest pre-season rebalance
+  // per participant (so Steph's opening portfolio is synced without syncing obsolete December test tickers)
+  const seenPreSeason = new Set<string>();
   for (const r of rebalanceRows ?? []) {
+    const isPreSeason = r.effective_date < season.h1_entry_date;
+    if (isPreSeason) {
+      if (seenPreSeason.has(r.participant_id)) continue;
+      seenPreSeason.add(r.participant_id);
+    }
     const items = Array.isArray(r.holdings)
       ? (r.holdings as { symbol?: string }[])
       : [];
@@ -138,10 +170,10 @@ export async function syncPricesAndSnapshots(
   let symbolsSynced = 0;
   let priceRowsUpserted = 0;
 
-  for (const symbol of allSymbols) {
+  await runWithConcurrency(allSymbols, 5, async (symbol) => {
     try {
       const history = await fetchHistoricalPrices(symbol, fromDate, now);
-      if (history.length === 0) continue;
+      if (history.length === 0) return;
 
       const upsertRows = history.map((pt) => {
         const manual = manualMap.get(`${symbol}|${pt.date}`) ?? null;
@@ -169,7 +201,7 @@ export async function syncPricesAndSnapshots(
     } catch (err) {
       errors.push(`history ${symbol}: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }
+  });
 
   // Refresh quote_cache in one batched call
   let quotesUpdated = 0;
@@ -192,10 +224,10 @@ export async function syncPricesAndSnapshots(
     errors.push(`quote_cache: ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  // Compute and save daily_snapshots if H1 is locked and entry_prices exist
+  // Compute and save daily_snapshots if H1 is locked and not deferred by caller
   let snapshotsUpserted = 0;
   const h1Locked = isLocked(now, new Date(season.h1_lock_at));
-  if (h1Locked) {
+  if (h1Locked && !options?.skipSnapshot) {
     const snapshotDate = now.toISOString().slice(0, 10);
     const snapCount = await computeAndStoreDailySnapshot(season, snapshotDate);
     snapshotsUpserted = snapCount;
@@ -363,25 +395,26 @@ export async function lockHalfAndCaptureEntryPrices(
   const symbolsToCapture = new Set<string>(["USDILS=X", "SPY", "QQQ", "^TA125.TA"]);
   for (const r of heldRows ?? []) symbolsToCapture.add(r.symbol);
 
-  // Capture immutable entry_prices on/before entryDate from prices table (or live Yahoo fetch)
+  // Capture immutable entry_prices on/before entryDate from prices table (or live Yahoo fetch).
+  // If an earlier fallback date was stored (e.g. Dec 30 before Yahoo published Dec 31), upgrade once
+  // to the exact entryDate close when it arrives, then stay immutable forever.
   let entryPricesCaptured = 0;
   const fromDate = daysBefore(entryDate, 10);
   const toDate = new Date(`${entryDate}T23:59:59Z`);
 
   for (const sym of symbolsToCapture) {
-    // Check if already captured (entry_prices is locked and immutable once captured)
     const { data: existingEntry } = await supabase
       .from("entry_prices")
-      .select("symbol")
+      .select("symbol, price_date")
       .eq("season_id", season.id)
       .eq("half", half)
       .eq("symbol", sym)
       .maybeSingle();
 
-    if (existingEntry) continue;
+    if (existingEntry && existingEntry.price_date >= entryDate) continue;
 
     let displayClose: number | null = null;
-    let actualDate = entryDate;
+    let actualDate = "";
 
     const { data: dbPrice } = await supabase
       .from("prices")
@@ -395,11 +428,14 @@ export async function lockHalfAndCaptureEntryPrices(
     if (dbPrice) {
       displayClose = Number(dbPrice.manual_price ?? dbPrice.close);
       actualDate = dbPrice.price_date;
-    } else {
+    }
+
+    // If we don't yet have the exact target entryDate in `prices`, try fetching directly from Yahoo
+    if (!dbPrice || dbPrice.price_date < entryDate) {
       try {
         const hist = await fetchHistoricalPrices(sym, fromDate, toDate);
         const last = hist[hist.length - 1];
-        if (last) {
+        if (last && last.date <= entryDate && (!actualDate || last.date > actualDate)) {
           displayClose = last.close;
           actualDate = last.date;
           await supabase.from("prices").upsert(
@@ -414,19 +450,35 @@ export async function lockHalfAndCaptureEntryPrices(
           );
         }
       } catch {
-        // Skip if unavailable yet
+        // Keep dbPrice fallback if Yahoo unavailable right now
       }
     }
 
-    if (displayClose && displayClose > 0) {
-      const { error } = await supabase.from("entry_prices").insert({
-        season_id: season.id,
-        half,
-        symbol: sym,
-        display_close: displayClose,
-        price_date: actualDate,
-      });
-      if (!error) entryPricesCaptured += 1;
+    if (displayClose && displayClose > 0 && actualDate) {
+      if (existingEntry) {
+        if (actualDate > existingEntry.price_date && actualDate <= entryDate) {
+          const { error } = await supabase
+            .from("entry_prices")
+            .update({
+              display_close: displayClose,
+              price_date: actualDate,
+              locked_at: new Date().toISOString(),
+            })
+            .eq("season_id", season.id)
+            .eq("half", half)
+            .eq("symbol", sym);
+          if (!error) entryPricesCaptured += 1;
+        }
+      } else {
+        const { error } = await supabase.from("entry_prices").insert({
+          season_id: season.id,
+          half,
+          symbol: sym,
+          display_close: displayClose,
+          price_date: actualDate,
+        });
+        if (!error) entryPricesCaptured += 1;
+      }
     }
   }
 
@@ -437,6 +489,23 @@ export async function lockHalfAndCaptureEntryPrices(
     carriedOverToH2,
     entryPricesCaptured,
   };
+}
+
+export async function storeDailySnapshotForSeason(
+  seasonId: string,
+  snapshotDate = new Date().toISOString().slice(0, 10),
+): Promise<number> {
+  const supabase = createServiceRoleClient();
+  if (!supabase) return 0;
+
+  const { data: seasonData } = await supabase
+    .from("seasons")
+    .select("*")
+    .eq("id", seasonId)
+    .maybeSingle();
+
+  if (!seasonData) return 0;
+  return computeAndStoreDailySnapshot(seasonData as SeasonRow, snapshotDate);
 }
 
 async function computeAndStoreDailySnapshot(
@@ -450,7 +519,6 @@ async function computeAndStoreDailySnapshot(
     { data: partRows },
     { data: poRows },
     { data: instRows },
-    { data: priceRows },
     { data: entryRows },
     { data: delistRows },
     { data: rebalanceRows },
@@ -458,11 +526,6 @@ async function computeAndStoreDailySnapshot(
     supabase.from("participants").select("id, name, kind, user_id").eq("season_id", season.id),
     supabase.from("portfolios").select("id, participant_id, half, status"),
     supabase.from("instruments").select("symbol, name, exchange, currency, sector, country"),
-    supabase
-      .from("prices")
-      .select("symbol, price_date, close, adj_close, manual_price")
-      .gte("price_date", daysBefore(season.h1_entry_date, 10).toISOString().slice(0, 10))
-      .order("price_date", { ascending: true }),
     supabase
       .from("entry_prices")
       .select("half, symbol, display_close")
@@ -474,11 +537,45 @@ async function computeAndStoreDailySnapshot(
       .order("effective_date", { ascending: true }),
   ]);
 
-  const poIds = (poRows ?? []).map((p) => p.id);
+  const participantIds = (partRows ?? []).map((p) => p.id);
+  const poIds = (poRows ?? [])
+    .filter((po) => participantIds.includes(po.participant_id))
+    .map((p) => p.id);
   const { data: holdingRows } =
     poIds.length > 0
       ? await supabase.from("holdings").select("portfolio_id, symbol, weight").in("portfolio_id", poIds)
       : { data: [] };
+
+  // Collect exact symbols required for snapshot evaluation & fetch paginated prices (avoids 1,000-row cap)
+  const neededSymbols = new Set<string>(["SPY", "QQQ", "^TA125.TA", "USDILS=X"]);
+  for (const h of holdingRows ?? []) neededSymbols.add(h.symbol);
+  for (const r of rebalanceRows ?? []) {
+    const items = Array.isArray(r.holdings)
+      ? (r.holdings as { symbol?: string }[])
+      : [];
+    for (const item of items) {
+      if (item.symbol) neededSymbols.add(item.symbol);
+    }
+  }
+  const symbolList = [...neededSymbols];
+  const minPriceDate = daysBefore(season.h1_entry_date, 10).toISOString().slice(0, 10);
+
+  const priceRows = await fetchAllPages<{
+    symbol: string;
+    price_date: string;
+    close: number;
+    adj_close: number;
+    manual_price: number | null;
+  }>((from, to) =>
+    supabase
+      .from("prices")
+      .select("symbol, price_date, close, adj_close, manual_price")
+      .in("symbol", symbolList)
+      .gte("price_date", minPriceDate)
+      .order("price_date", { ascending: true })
+      .order("symbol", { ascending: true })
+      .range(from, to),
+  );
 
   const holdingsByPo = new Map<string, { symbol: string; weight: number }[]>();
   for (const h of holdingRows ?? []) {
